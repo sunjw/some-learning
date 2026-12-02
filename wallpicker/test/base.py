@@ -252,26 +252,54 @@ class ElectronApp:
                 self.pw.stop()
         except Exception:
             pass
-        if self.proc is not None and self.proc.poll() is None:
-            # Kill the whole process group: `electron` spawns helper processes.
+        self._kill_app()
+        return False
+
+    def _kill_app(self):
+        """Make sure no Electron process of this run survives.
+
+        The app is started in its own process group, so the whole tree -
+        the browser process and its helpers - is signalled at once. The
+        process group is looked up before anything is killed, because the
+        browser may exit on its own in the meantime and then the group id
+        can no longer be read from the (reaped) child.
+        """
+        if self.proc is None:
+            return
+        try:
+            group = os.getpgid(self.proc.pid)
+        except Exception:
+            group = None
+        if self.proc.poll() is None:
             if IS_WINDOWS:
                 self._kill_tree_windows()
             else:
-                try:
-                    os.killpg(os.getpgid(self.proc.pid), signal.SIGTERM)
-                except Exception:
-                    self.proc.terminate()
-            try:
-                self.proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                if not IS_WINDOWS:
+                if group is not None:
                     try:
-                        os.killpg(os.getpgid(self.proc.pid), signal.SIGKILL)
+                        os.killpg(group, signal.SIGTERM)
                     except Exception:
-                        self.proc.kill()
-                else:
-                    self._kill_tree_windows(force=True)
-        return False
+                        pass
+                try:
+                    self.proc.terminate()
+                except Exception:
+                    pass
+        try:
+            self.proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            if not IS_WINDOWS:
+                if group is not None:
+                    try:
+                        os.killpg(group, signal.SIGKILL)
+                    except Exception:
+                        pass
+                try:
+                    self.proc.kill()
+                except Exception:
+                    pass
+            else:
+                self._kill_tree_windows(force=True)
+        except Exception:
+            pass
 
     def _kill_tree_windows(self, force=False):
         """Terminate the Electron process and all of its children.
