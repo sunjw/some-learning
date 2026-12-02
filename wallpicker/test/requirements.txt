@@ -1,0 +1,23 @@
+# Python dependencies for the Wallpicker Electron test suite.
+#
+# The suite drives the real Electron app over the Chrome DevTools Protocol
+# (Playwright cannot launch Electron directly), so it needs the `playwright`
+# package -- but NOT the bundled Chromium download: the tests attach to the
+# Electron binary that is already in node_modules.
+#
+#     pip install -r test/requirements.txt
+#     python3 test/run_tests.py
+#
+# Everything else the suite uses is in the standard library
+# (os, re, signal, socket, subprocess, sys, time, urllib, traceback, shutil,
+# json).
+#
+# The Node side has its own setup (run from the app directory):
+#     npm install
+# `npm run rebuild-all` is required after an Electron upgrade, because
+# better-sqlite3 and sharp are native modules.
+
+# Drives the Electron renderer over CDP.
+# NOTE: skip `playwright install` -- the suite connects to the Electron binary
+# in node_modules, it does not launch a downloaded browser.
+playwright==1.64.1
