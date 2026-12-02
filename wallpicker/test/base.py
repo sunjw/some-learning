@@ -173,6 +173,9 @@ class ElectronApp:
         # A test that provokes errors on purpose registers them here so the
         # per-case zero-error assertion does not fire on its own fixtures.
         self.expected_errors = []
+        # Findings that are worth a human's attention but are not a
+        # failure: a title and the lines to show.
+        self.reports = []
         # Where the app keeps its data. Resolved while the app is running.
         self._user_data_dir = None
         # When the run started, in milliseconds. The database rows carry a
@@ -183,6 +186,16 @@ class ElectronApp:
     def allow_errors(self, *needles):
         """Accept renderer errors matching `needles` for the current case."""
         self.expected_errors = list(needles)
+
+    def report(self, title, lines):
+        """Record something for the user to look at, without failing.
+
+        Used for findings that are not a defect of the app but are worth
+        a human's attention, e.g. a picture whose real format differs
+        from its extension. The lines are printed after the run and are
+        also written to the report.
+        """
+        self.reports.append((title, list(lines)))
 
     def _unexpected_errors(self, mark):
         found = self.errors_since(mark)
@@ -644,6 +657,9 @@ class Runner:
         self.suites = []
         self.only = only
         self.fail_fast = fail_fast
+        # The findings that are worth a human's attention. Filled in
+        # while the run is going on.
+        self._reports = []
 
     def add(self, suite):
         self.suites.append(suite)
@@ -754,6 +770,16 @@ class Runner:
                 emit('  %sok%s   %s %s(%.1fs)%s'
                      % (self.GREEN, self.RESET, title, self.DIM, elapsed, self.RESET))
 
+        # The findings that are not a failure, but that the user should
+        # look at.
+        for title, lines in app.reports:
+            emit('%s== %s ==%s' % (self.YELLOW, title, self.RESET))
+            for line in lines:
+                emit('  %s' % line)
+            emit('')
+
+        self._reports = list(app.reports)
+
         emit('')
         if aborted:
             emit('%saborted after the first failure%s' % (self.RED, self.RESET))
@@ -787,6 +813,8 @@ class Runner:
                     'failed': failed,
                     'total': passed + failed,
                     'results': results,
+                    'reports': [{'title': title, 'lines': lines}
+                                for title, lines in self._reports],
                 }, handle, indent=2, ensure_ascii=False)
             print(self.DIM + 'artefacts: %s' % directory + self.RESET)
         except Exception as exc:  # never fail the run because of logging

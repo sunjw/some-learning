@@ -112,6 +112,104 @@ def picture_size(path):
     return None
 
 
+# -- the format of a file ------------------------------------------------
+
+# The magic bytes of the formats the app is able to read. The app uses
+# sharp, which understands every one of them, so a picture whose real
+# format differs from its extension is still rendered and thumbnailed
+# correctly by the app.
+#
+# The test only needs to know the format, not the size: a picture of an
+# unknown format is skipped by `picture_size()`, which is a blind spot
+# that the format report makes visible.
+_FORMAT_SIGNATURES = (
+    (b'\x89PNG\r\n\x1a\n', 'png'),
+    (b'\xff\xd8\xff', 'jpeg'),
+    (b'GIF87a', 'gif'),
+    (b'GIF89a', 'gif'),
+    (b'BM', 'bmp'),
+    (b'II*\x00', 'tiff'),
+    (b'MM\x00*', 'tiff'),
+)
+
+# The formats the app scans for, by the extension they are named with.
+# The extension decides what the app looks at; the magic bytes decide
+# what the file really is.
+_APP_EXTENSIONS = ('jpg', 'jpeg', 'png')
+
+
+def file_format(path):
+    """The real format of a file, from its magic bytes.
+
+    Returns the format name ('png', 'jpeg', 'webp', ...) or None when the
+    format is not one of the known ones.
+    """
+    try:
+        with open(path, 'rb') as handle:
+            head = handle.read(16)
+    except OSError:
+        return None
+
+    for signature, name in _FORMAT_SIGNATURES:
+        if head.startswith(signature):
+            return name
+
+    # RIFF....WEBP
+    if head[:4] == b'RIFF' and head[8:12] == b'WEBP':
+        return 'webp'
+
+    # ....ftypheic / ftypavif and friends
+    if head[4:8] == b'ftyp':
+        brand = head[8:12]
+        if brand.startswith(b'avif') or brand.startswith(b'avis'):
+            return 'avif'
+        if brand.startswith(b'heic') or brand.startswith(b'heix'):
+            return 'heic'
+
+    return None
+
+
+def format_mismatches(root):
+    """The pictures whose real format differs from their extension.
+
+    The app picks a picture by its extension and then reads it with
+    sharp, so a picture that is named '.jpg' but really is a WebP is
+    handled correctly by the app. The test is the one that cannot read
+    such a picture, because `picture_size()` only knows PNG and JPEG.
+
+    Every mismatch is reported, so it can be looked at. Nothing here is
+    a failure on its own - the app handles these pictures.
+
+    Only the pictures of the scanned directory are looked at, and only
+    the ones the app scans for, so the report is about the pictures the
+    app actually renders.
+    """
+    mismatches = []
+    for dir_path, _dir_names, file_names in os.walk(root, followlinks=False):
+        for name in file_names:
+            full_path = os.path.join(dir_path, name)
+            extension = os.path.splitext(name)[1].lstrip('.').lower()
+            if extension not in _APP_EXTENSIONS:
+                continue
+            try:
+                if not stat_module.S_ISREG(os.lstat(full_path).st_mode):
+                    continue
+            except OSError:
+                continue
+
+            actual = file_format(full_path)
+            if actual is None:
+                # Not a picture the app can read either - it is skipped
+                # by both sides, so there is nothing to report.
+                continue
+
+            # The extension says which format the file claims to be.
+            claimed = 'jpeg' if extension in ('jpg', 'jpeg') else extension
+            if actual != claimed:
+                mismatches.append((full_path, extension, actual))
+    return mismatches
+
+
 def is_small(width, height):
     """Whether the app skips this picture instead of thumbnailing it.
 

@@ -260,3 +260,22 @@ def _(app):
                 '%d picture(s) are big enough for a thumbnail but are not '
                 'recorded in the database, e.g. %s'
                 % (len(missing), [os.path.basename(p) for p in missing[:3]]))
+
+    # The pictures whose real format differs from their extension are
+    # reported, not failed: the app picks a picture by its extension and
+    # then reads it with sharp, so it handles them correctly. The test is
+    # the one that cannot read them, because picture_size() only knows
+    # PNG and JPEG. Every one of them is listed, so it can be looked at.
+    mismatches = pictures_mod.format_mismatches(image_dir)
+    if mismatches:
+        lines = ['%d picture(s) of the configured directory are named after '
+                 'one format but really are another:' % len(mismatches)]
+        for path, extension, actual in mismatches:
+            lines.append('    .%s  ->  %s      %s'
+                         % (extension, actual, path))
+        lines.append('')
+        lines.append('The app reads these with sharp and handles them '
+                     'correctly. The test cannot read them, so they are '
+                     'skipped by the size check above.')
+        app.report('pictures whose format does not match their extension',
+                   lines)
