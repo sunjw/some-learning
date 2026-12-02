@@ -4,8 +4,9 @@
 node_modules
 ResourceHacker.log
 
-icons/png/*
-dist/wallpaper-picker.app/*
-dist/wallpaper-picker/*
+working/
+icons/png/
+dist/wallpaper-picker.app/
+dist/wallpaper-picker/
 dist/wallpaper-picker*.app.macos.*.tar.xz
 dist/wallpaper-picker*.win.*.7z
