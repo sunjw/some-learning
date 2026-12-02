@@ -16,6 +16,8 @@ clicked, the filter box is left alone and the wallpaper is never touched.
 
 import os
 import re
+import sqlite3
+import time
 
 from base import Suite, SkipTest, expect_true
 
@@ -103,3 +105,79 @@ def _(app):
                      what='the thumbnail cleanup')
     app.expect_no_failure_marker('onClearImageThumbnail, error',
                                  'the thumbnail cleanup')
+
+
+# The three checks below look at the data the app produced instead of at its
+# own log output. The app is closed before they run, so the database is no
+# longer held open by the renderer and can be read safely.
+
+@suite.post('the thumbnail database was updated during this run')
+def _(app):
+    _require_picture_dir(app)
+
+    db = app.read_db()
+    expect_true('thumbnail' in db['tables'],
+                'the thumbnail table is missing (tables: %s)' % db['tables'])
+    expect_true(db['rows'] and db['rows'] > 0,
+                'the thumbnail table is empty')
+
+    # Every picture the app saw is recorded in the database, so the rows
+    # have been refreshed - with the time of this run - while the app was
+    # starting up. A database that was opened read-only would leave the
+    # old timestamps in place.
+    updated = app.db_rows_updated_since(app.started_at_ms)
+    expect_true(updated > 0,
+                'no thumbnail row was written during this run, so the '
+                'database was not updated')
+    expect_true(updated == db['rows'],
+                'only %d of %d thumbnail rows were written during this run'
+                % (updated, db['rows']))
+
+
+@suite.post('every thumbnail is on disk and in the database')
+def _(app):
+    _require_picture_dir(app)
+
+    db = app.read_db()
+    files = app.thumbnail_files()
+
+    expect_true(len(files) > 0, 'no thumbnail file was written')
+
+    # A thumbnail that the database does not know about is a leftover: the
+    # worker is supposed to delete those.
+    orphans = files - db['paths']
+    expect_true(not orphans,
+                '%d thumbnail file(s) are on disk but not in the database, '
+                'e.g. %s' % (len(orphans), sorted(orphans)[:3]))
+
+    # A thumbnail the database knows about but that is gone from disk is a
+    # record without a file.
+    missing = db['paths'] - files
+    expect_true(not missing,
+                '%d thumbnail(s) are in the database but not on disk, '
+                'e.g. %s' % (len(missing), sorted(missing)[:3]))
+
+
+@suite.post('no expired thumbnail is left behind')
+def _(app):
+    _require_picture_dir(app)
+
+    db = app.read_db()
+    newest = db.get('newest_last_used')
+    expect_true(newest is not None, 'the thumbnail table has no timestamp')
+
+    # The worker deletes the rows that expired, so none of them may be
+    # left. The expiry is a week, the same as the app uses.
+    expire_seconds = 7 * 24 * 3600
+    threshold = int(time.time() * 1000) - expire_seconds * 1000
+    connection = sqlite3.connect('file:%s?mode=ro' % app.db_path(), uri=True)
+    try:
+        expired = connection.execute(
+            'SELECT COUNT(*) FROM thumbnail WHERE last_used < ?',
+            (threshold,)).fetchone()[0]
+    finally:
+        connection.close()
+
+    expect_true(expired == 0,
+                '%d expired thumbnail row(s) are still in the database'
+                % expired)

@@ -17,6 +17,7 @@ import os
 import re
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -174,6 +175,10 @@ class ElectronApp:
         self.expected_errors = []
         # Where the app keeps its data. Resolved while the app is running.
         self._user_data_dir = None
+        # When the run started, in milliseconds. The database rows carry a
+        # timestamp, so this tells "written during this run" from "left over
+        # from an earlier run".
+        self.started_at_ms = 0
 
     def allow_errors(self, *needles):
         """Accept renderer errors matching `needles` for the current case."""
@@ -191,6 +196,7 @@ class ElectronApp:
     def __enter__(self):
         self.port = _free_port()
         paths.ensure_output_dir()
+        self.started_at_ms = int(time.time() * 1000)
         stdout_handle = open(paths.output_path(paths.ELECTRON_STDOUT_NAME), 'w')
         stderr_handle = open(paths.output_path(paths.ELECTRON_STDERR_NAME), 'w')
         popen_kwargs = dict(
@@ -479,6 +485,50 @@ class ElectronApp:
         """The picture directory the app is set up to scan."""
         return self.read_config().get('imageDir') or ''
 
+    # -- the data the app produced -----------------------------------------
+
+    def read_db(self):
+        """The thumbnail table, opened read-only.
+
+        Read-only so a check can never change a single byte of the app's
+        database. The app must be closed when this is called, otherwise the
+        file is still held open by the renderer.
+        """
+        connection = sqlite3.connect('file:%s?mode=ro' % self.db_path(), uri=True)
+        try:
+            tables = [row[0] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'")]
+            if 'thumbnail' not in tables:
+                return {'tables': tables, 'rows': None, 'paths': set()}
+            paths = {row[0] for row in connection.execute('SELECT path FROM thumbnail')}
+            row_count = connection.execute(
+                'SELECT COUNT(*) FROM thumbnail').fetchone()[0]
+            newest = connection.execute(
+                'SELECT MAX(last_used) FROM thumbnail').fetchone()[0]
+            return {'tables': tables, 'rows': row_count,
+                    'paths': paths, 'newest_last_used': newest}
+        finally:
+            connection.close()
+
+    def db_rows_updated_since(self, timestamp_ms):
+        """How many thumbnail rows were written at or after `timestamp_ms`."""
+        connection = sqlite3.connect('file:%s?mode=ro' % self.db_path(), uri=True)
+        try:
+            return connection.execute(
+                'SELECT COUNT(*) FROM thumbnail WHERE last_used >= ?',
+                (timestamp_ms,)).fetchone()[0]
+        finally:
+            connection.close()
+
+    def thumbnail_files(self):
+        """The thumbnail files on disk, as absolute paths."""
+        try:
+            names = os.listdir(self.thumb_dir())
+        except OSError:
+            return set()
+        return {os.path.join(self.thumb_dir(), name) for name in names
+                if os.path.isfile(os.path.join(self.thumb_dir(), name))}
+
     # -- page helpers ------------------------------------------------------
 
     def text(self, selector):
@@ -505,10 +555,22 @@ class Suite:
     def __init__(self, name):
         self.name = name
         self.cases = []
+        self.post_cases = []
 
     def case(self, title):
         def decorator(fn):
             self.cases.append((title, fn))
+            return fn
+        return decorator
+
+    def post(self, title):
+        """Register a check that runs after the app has been closed.
+
+        Used for checks that need the database to be released, such as
+        reading the thumbnail table.
+        """
+        def decorator(fn):
+            self.post_cases.append((title, fn))
             return fn
         return decorator
 
@@ -596,6 +658,45 @@ class Runner:
                     })
                     emit('  %sok%s   %s %s(%.1fs)%s'
                          % (self.GREEN, self.RESET, title, self.DIM, elapsed, self.RESET))
+
+        # The checks that need the app to be closed first, so the database
+        # is no longer held open by the renderer.
+        for suite in self.suites:
+            for title, fn in suite.post_cases:
+                if self.only and self.only not in title and self.only not in suite.name:
+                    continue
+                started = time.time()
+                try:
+                    fn(app)
+                except SkipTest as exc:
+                    elapsed = time.time() - started
+                    skipped += 1
+                    results.append({
+                        'suite': suite.name, 'case': title, 'status': 'skip',
+                        'seconds': round(elapsed, 2), 'message': str(exc),
+                    })
+                    emit('  %sskip%s %s %s(%s)%s'
+                         % (self.YELLOW, self.RESET, title, self.DIM, exc, self.RESET))
+                    continue
+                except Exception as exc:
+                    elapsed = time.time() - started
+                    failed.append((suite.name, title, exc, traceback.format_exc()))
+                    results.append({
+                        'suite': suite.name, 'case': title, 'status': 'fail',
+                        'seconds': round(elapsed, 2),
+                        'message': str(exc), 'renderer_errors': [],
+                    })
+                    emit('  %sFAIL%s %s %s(%.1fs)%s'
+                         % (self.RED, self.RESET, title, self.DIM, elapsed, self.RESET))
+                    continue
+                elapsed = time.time() - started
+                passed += 1
+                results.append({
+                    'suite': suite.name, 'case': title, 'status': 'pass',
+                    'seconds': round(elapsed, 2),
+                })
+                emit('  %sok%s   %s %s(%.1fs)%s'
+                     % (self.GREEN, self.RESET, title, self.DIM, elapsed, self.RESET))
 
         emit('')
         if aborted:
