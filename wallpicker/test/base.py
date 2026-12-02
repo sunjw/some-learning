@@ -500,13 +500,19 @@ class ElectronApp:
                 "SELECT name FROM sqlite_master WHERE type = 'table'")]
             if 'thumbnail' not in tables:
                 return {'tables': tables, 'rows': None, 'paths': set()}
-            paths = {row[0] for row in connection.execute('SELECT path FROM thumbnail')}
+            rows = connection.execute(
+                'SELECT path, last_used FROM thumbnail').fetchall()
+            paths = {row[0] for row in rows}
+            # The time of every row, so a check can tell the rows of this
+            # run from the rows that were left over from an earlier one.
+            last_used = {row[0]: row[1] for row in rows}
             row_count = connection.execute(
                 'SELECT COUNT(*) FROM thumbnail').fetchone()[0]
             newest = connection.execute(
                 'SELECT MAX(last_used) FROM thumbnail').fetchone()[0]
             return {'tables': tables, 'rows': row_count,
-                    'paths': paths, 'newest_last_used': newest}
+                    'paths': paths, 'last_used': last_used,
+                    'newest_last_used': newest}
         finally:
             connection.close()
 
