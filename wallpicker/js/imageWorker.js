@@ -24,7 +24,7 @@ let scanImageList = [];
 
 function initWorker(options) {
     let imageThumbDbPath = options.imageThumbDbPath;
-    imageThumbDb = new sqliteDb(imageThumbDbPath, true);
+    imageThumbDb = new sqliteDb(imageThumbDbPath, false, true);
     imageThumbDb.open();
     imageThumbDb.exec(DB_CREATE_THUMBNAIL_TABLE, [], (err, info) => {
         let result = {

@@ -4,9 +4,10 @@ const utils = require('./utils');
 
 class SqliteDb {
 
-    constructor(dbPath, printSql = false) {
+    constructor(dbPath, readonly = false, printSql = false) {
         this.dbPath = dbPath;
         this.db = null;
+        this.readonly = readonly;
         this.printSql = printSql;
     }
 
@@ -15,8 +16,10 @@ class SqliteDb {
             return;
         }
 
-        utils.log('SqliteDb.open, dbPath=[%s]', this.dbPath);
-        this.db = new betterSqlite3(this.dbPath);
+        utils.log('SqliteDb.open, dbPath=[%s], readonly=%s', this.dbPath, this.readonly);
+        this.db = new betterSqlite3(this.dbPath, {
+            readonly: this.readonly
+        });
     }
 
     close() {
