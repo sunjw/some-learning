@@ -499,7 +499,8 @@ class ElectronApp:
             tables = [row[0] for row in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table'")]
             if 'thumbnail' not in tables:
-                return {'tables': tables, 'rows': None, 'paths': set()}
+                return {'tables': tables, 'rows': None, 'paths': set(),
+                        'last_used': {}, 'newest_last_used': None}
             rows = connection.execute(
                 'SELECT path, last_used FROM thumbnail').fetchall()
             paths = {row[0] for row in rows}
@@ -525,6 +526,12 @@ class ElectronApp:
                 (timestamp_ms,)).fetchone()[0]
         finally:
             connection.close()
+
+    def db_paths_updated_since(self, timestamp_ms):
+        """The thumbnail rows that were written at or after `timestamp_ms`."""
+        db = self.read_db()
+        return {path for path, last_used in db['last_used'].items()
+                if last_used >= timestamp_ms}
 
     def thumbnail_files(self):
         """The thumbnail files on disk, as absolute paths."""

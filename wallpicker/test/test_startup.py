@@ -46,6 +46,20 @@ def _normalize(text):
     return re.sub(r'\s+', ' ', (text or '').replace('\xa0', ' ')).strip()
 
 
+def _known_thumbnail_paths(app):
+    """The thumbnail paths of the pictures that are in the configured directory.
+
+    The thumbnail is named after the picture it belongs to, so the name is
+    all that is compared - no file of the picture directory is touched.
+    """
+    known = set()
+    for picture_path, stat in pictures_mod.find_pictures(
+            app.configured_image_dir()):
+        known |= pictures_mod.thumbnail_candidates(picture_path, stat,
+                                                   app.thumb_dir())
+    return known
+
+
 @suite.case('the app starts and the worker creates the thumbnail table')
 def _(app):
     # The renderer builds its layout when the main process hands it the
@@ -130,9 +144,22 @@ def _(app):
     expect_true(updated > 0,
                 'no thumbnail row was written during this run, so the '
                 'database was not updated')
-    expect_true(updated == db['rows'],
-                'only %d of %d thumbnail rows were written during this run'
-                % (updated, db['rows']))
+
+    # The rows of the pictures that are still there have all been
+    # refreshed. A row whose picture is gone is left alone by the app -
+    # the database is a cache with an expiry, so such a row is only
+    # removed once it expires. It must not be refreshed, because the app
+    # never sees the picture it belongs to.
+    known = _known_thumbnail_paths(app)
+    current = known & db['paths']
+    expect_true(current, 'not a single thumbnail row belongs to a picture '
+                         'of the configured directory')
+    stale = [path for path in current
+             if db['last_used'].get(path, 0) < app.started_at_ms]
+    expect_true(not stale,
+                '%d thumbnail row(s) of the pictures that are still there '
+                'were not written during this run, e.g. %s'
+                % (len(stale), [os.path.basename(p) for p in stale[:3]]))
 
 
 @suite.post('every thumbnail is on disk and in the database')
@@ -195,17 +222,22 @@ def _(app):
     pictures = pictures_mod.find_pictures(image_dir)
     expect_true(pictures, 'no picture was found in the configured directory')
 
-    # Every row of the database has to belong to a picture that is really
-    # in the configured directory. The thumbnail is named after the picture
-    # it belongs to, so the name is all that is compared - no file of the
-    # picture directory is touched.
-    known = set()
-    for picture_path, stat in pictures:
-        known |= pictures_mod.thumbnail_candidates(picture_path, stat, thumb_dir)
-    unknown = db_paths - known
+    # Every row the app wrote during this run has to belong to a picture
+    # that is really in the configured directory. The thumbnail is named
+    # after the picture it belongs to, so the name is all that is compared
+    # - no file of the picture directory is touched.
+    #
+    # A row that was NOT written during this run is not checked here: the
+    # database is a cache with an expiry, so a row of a picture that has
+    # been deleted since stays in the database until it expires. The app
+    # cannot know that the picture is gone - the row only stores the name
+    # of the thumbnail, which is a hash - so it leaves the row alone.
+    known = _known_thumbnail_paths(app)
+    written = app.db_paths_updated_since(app.started_at_ms)
+    unknown = written - known
     expect_true(not unknown,
-                '%d database row(s) do not belong to any picture of the '
-                'configured directory' % len(unknown))
+                '%d database row(s) written during this run do not belong '
+                'to any picture of the configured directory' % len(unknown))
 
     # Every picture that is big enough to get a thumbnail of its own has to
     # be recorded. Small pictures are skipped by the app on purpose, and
