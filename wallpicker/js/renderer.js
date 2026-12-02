@@ -12,7 +12,6 @@ const utils = require('./utils');
 const jqueryUtils = require('./jqueryUtils');
 const nodeUtils = require('./nodeUtils');
 const eleUtils = require('./eleUtils');
-const sqliteDb = require('./sqliteDb');
 
 const TAG_IMAGE_SRC = 'data-image-src';
 const TAG_IMAGE_THUMB_SRC = 'data-image-thumb-src';
@@ -876,7 +875,7 @@ class WallpickerPage {
 
             // meta icon
             // let imageMetaInfo = fileObj.width + 'x' + fileObj.height +
-            //     ' ' + utils.convertSizeToShortSize(fileObj.size);
+            //     ' ' + nodeUtils.convertSizeToShortSize(fileObj.size);
             // let imageMetaIcon = $('<i/>').addClass('imageMeta bi bi-info-circle');
             // let imageMetaIconRight = 6;
             // if (imagePreviewWidth < this.maxImagePreviewWidth) {
@@ -970,7 +969,7 @@ class WallpickerPage {
             if (fileObj) {
                 this.iSizeIcon.show();
                 this.divImageSizeInfo.html(fileObj.width + ' x ' + fileObj.height);
-                this.divFileSizeInfo.html(utils.convertSizeToShortSize(fileObj.size));
+                this.divFileSizeInfo.html(nodeUtils.convertSizeToShortSize(fileObj.size));
                 this.divIccInfo.html(utils.escapeHtml(fileObj.iccProfileName));
                 this.divImagePath.html(utils.escapeHtml(imageSrcPath));
             }

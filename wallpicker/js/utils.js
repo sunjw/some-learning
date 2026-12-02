@@ -111,10 +111,10 @@ function byteSizeToShortSize(size) {
 function getParentDir(path) {
     let curPath = path;
     if (curPath.endsWith('/')) {
-        curPath = curPath.substr(0, curPath.length - 1);
+        curPath = curPath.substring(0, curPath.length - 1);
     }
     let pathDelimIdx = curPath.lastIndexOf('/');
-    let parentDirPath = curPath.substr(0, pathDelimIdx);
+    let parentDirPath = curPath.substring(0, pathDelimIdx);
     parentDirPath = parentDirPath + '/';
     return parentDirPath;
 }
@@ -187,24 +187,6 @@ function getCurTimestamp() {
     return new Date().getTime();
 }
 
-function convertSizeToShortSize(size) {
-    let shortSize = size;
-    let kValue = 1024.0;
-    if (isMacOS()) {
-        kValue = 1000.0;
-    }
-    const shortSizeUnit = ['KB', 'MB', 'GB'];
-    for (let i = 0; i < shortSizeUnit.length; ++i) {
-        if (size >= kValue) {
-            shortSize = (size / kValue).toFixed(2) + shortSizeUnit[i];
-            size = size / kValue;
-        } else {
-            break;
-        }
-    }
-    return shortSize;
-}
-
 // exports
 exports.log = log;
 exports.clone = clone;
@@ -231,4 +213,3 @@ exports.fixWindowsPath = fixWindowsPath;
 exports.expireKey = expireKey;
 exports.objToJsonBeautify = objToJsonBeautify;
 exports.getCurTimestamp = getCurTimestamp;
-exports.convertSizeToShortSize = convertSizeToShortSize;

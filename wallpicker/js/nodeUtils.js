@@ -5,6 +5,8 @@ const sharp = require('sharp');
 const { parse: parseIcc } = require('icc');
 const probeImageSize = require('probe-image-size');
 
+const utils = require('./utils');
+
 function hashMd5(strOrBuffer) {
     let md5 = crypto.createHash('md5');
     md5.update(strOrBuffer);
@@ -54,6 +56,25 @@ function readImageSizeSlow(filePath) {
     return null;
 }
 
+function convertSizeToShortSize(size) {
+    let shortSize = size;
+    let kValue = 1024.0;
+    if (utils.isMacOS()) {
+        kValue = 1000.0;
+    }
+    const shortSizeUnit = ['KB', 'MB', 'GB'];
+    for (let i = 0; i < shortSizeUnit.length; ++i) {
+        if (size >= kValue) {
+            shortSize = (size / kValue).toFixed(2) + shortSizeUnit[i];
+            size = size / kValue;
+        } else {
+            break;
+        }
+    }
+    return shortSize;
+}
+
 exports.hashMd5 = hashMd5;
 exports.readImageMeta = readImageMeta;
 exports.readImageSizeSlow = readImageSizeSlow;
+exports.convertSizeToShortSize = convertSizeToShortSize;
