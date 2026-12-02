@@ -19,6 +19,7 @@ import re
 import sqlite3
 import time
 
+import pictures as pictures_mod
 from base import Suite, SkipTest, expect_true
 
 suite = Suite('startup')
@@ -181,3 +182,49 @@ def _(app):
     expect_true(expired == 0,
                 '%d expired thumbnail row(s) are still in the database'
                 % expired)
+
+
+@suite.post('every picture of the configured directory is accounted for')
+def _(app):
+    image_dir = _require_picture_dir(app)
+
+    db = app.read_db()
+    db_paths = db['paths']
+    thumb_dir = app.thumb_dir()
+
+    pictures = pictures_mod.find_pictures(image_dir)
+    expect_true(pictures, 'no picture was found in the configured directory')
+
+    # Every row of the database has to belong to a picture that is really
+    # in the configured directory. The thumbnail is named after the picture
+    # it belongs to, so the name is all that is compared - no file of the
+    # picture directory is touched.
+    known = set()
+    for picture_path, stat in pictures:
+        known |= pictures_mod.thumbnail_candidates(picture_path, stat, thumb_dir)
+    unknown = db_paths - known
+    expect_true(not unknown,
+                '%d database row(s) do not belong to any picture of the '
+                'configured directory' % len(unknown))
+
+    # Every picture that is big enough to get a thumbnail of its own has to
+    # be recorded. Small pictures are skipped by the app on purpose, and
+    # pictures it cannot read are skipped as well.
+    small = unreadable = 0
+    missing = []
+    for picture_path, stat in pictures:
+        size = pictures_mod.picture_size(picture_path)
+        if size is None or not min(size) > 0:
+            unreadable += 1
+            continue
+        if pictures_mod.is_small(*size):
+            small += 1
+            continue
+        candidates = pictures_mod.thumbnail_candidates(picture_path, stat, thumb_dir)
+        if not candidates & db_paths:
+            missing.append(picture_path)
+
+    expect_true(not missing,
+                '%d picture(s) are big enough for a thumbnail but are not '
+                'recorded in the database, e.g. %s'
+                % (len(missing), [os.path.basename(p) for p in missing[:3]]))
