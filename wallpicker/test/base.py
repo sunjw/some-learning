@@ -539,6 +539,40 @@ class ElectronApp:
     def count(self, selector):
         return self.page.evaluate('document.querySelectorAll(%r).length' % selector)
 
+    def image_block_paths(self):
+        """The paths of every rendered picture block.
+
+        The path is kept in the `data-image-path` attribute of the block.
+        """
+        return self.page.evaluate(
+            "() => [...document.querySelectorAll('#divImageList .imageBlock')]"
+            ".map(el => el.getAttribute('data-image-path'))")
+
+    def visible_image_block_paths(self):
+        """The paths of the picture blocks that are not filtered out.
+
+        A filtered block carries the `filterOut` class, which the stylesheet
+        turns into `display: none`.
+        """
+        return self.page.evaluate(
+            "() => [...document.querySelectorAll("
+            "'#divImageList .imageBlock:not(.filterOut)')]"
+            ".map(el => el.getAttribute('data-image-path'))")
+
+    def filter_text(self):
+        """What is currently in the filter box."""
+        return self.page.evaluate(
+            "() => { const el = document.querySelector('#inputFilter');"
+            " return el ? el.value : null; }")
+
+    def set_filter_text(self, text):
+        """Type into the filter box, the way a user does.
+
+        The app only filters on Enter, so the Enter key is part of it.
+        """
+        self.page.fill('#inputFilter', text)
+        self.page.press('#inputFilter', 'Enter')
+
     def wait_ready(self, selector, timeout=DEFAULT_STARTUP_TIMEOUT_MS, state='attached'):
         """Wait for a selector, aborting early if the renderer throws."""
         mark = self.error_mark()
@@ -547,6 +581,15 @@ class ElectronApp:
         except Exception:
             self._abort_on_renderer_error(mark, selector)
             raise
+
+    def wait_for_visible_count(self, expected, timeout=DEFAULT_STARTUP_TIMEOUT_MS):
+        """Wait until exactly `expected` picture blocks are visible."""
+        deadline = time.time() + timeout / 1000.0
+        while time.time() < deadline:
+            if len(self.visible_image_block_paths()) == expected:
+                return True
+            self.page.wait_for_timeout(200)
+        return False
 
 
 class Suite:

@@ -19,9 +19,10 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from base import Runner, main          # noqa: E402
-import test_startup                    # noqa: E402
+import test_filter                    # noqa: E402
+import test_startup                   # noqa: E402
 
-MODULES = [test_startup]
+MODULES = [test_startup, test_filter]
 
 
 def parse_args(argv):
