@@ -14,6 +14,8 @@ import math
 import os
 import stat as stat_module
 import struct
+import zlib
+from decimal import Decimal, ROUND_HALF_UP
 
 # The extensions the app scans for (js/imageWorker.js).
 IMAGE_EXTENSIONS = ('jpg', 'jpeg', 'png')
@@ -94,6 +96,48 @@ def _jpeg_size(handle):
         handle.seek(length - 2, os.SEEK_CUR)
 
 
+_WEBP_SYNC_CODE = bytes.fromhex('9d012a')
+
+
+def _webp_size(data):
+    """The size of a WebP picture, read from its RIFF chunks.
+
+    Not every file carries the extension it really has, so a file that
+    is called `.jpg` can be a WebP. The app reads those with sharp, so
+    they have to be read here as well.
+    """
+    if data[:4] != b'RIFF' or data[8:12] != b'WEBP':
+        return None
+    offset = 12
+    canvas = None
+    while offset + 8 <= len(data):
+        tag = data[offset:offset + 4]
+        size = struct.unpack('<I', data[offset + 4:offset + 8])[0]
+        payload = data[offset + 8:offset + 8 + size]
+        if tag == b'VP8X' and len(payload) >= 10:
+            # The canvas size is stored as 24 bits per side, minus one.
+            width = (payload[4] | payload[5] << 8 | payload[6] << 16) + 1
+            height = (payload[7] | payload[8] << 8 | payload[9] << 16) + 1
+            canvas = (width, height)
+        elif tag == b'VP8 ' and len(payload) >= 10:
+            # A lossy picture: the size is in the frame header.
+            if payload[3:6] != _WEBP_SYNC_CODE:
+                return None
+            width = struct.unpack('<H', payload[6:8])[0] & 0x3fff
+            height = struct.unpack('<H', payload[8:10])[0] & 0x3fff
+            canvas = (width, height)
+        elif tag == b'VP8L' and len(payload) >= 5:
+            # A lossless picture: the size is packed into the bits.
+            if payload[0] != 0x2f:
+                return None
+            bits = int.from_bytes(payload[1:5], 'little')
+            width = (bits & 0x3fff) + 1
+            height = ((bits >> 14) & 0x3fff) + 1
+            canvas = (width, height)
+        offset += 8 + size + (size & 1)
+    return canvas
+
+
 def picture_size(path):
     """The pixel size of a picture, or None when it cannot be read.
 
@@ -107,9 +151,204 @@ def picture_size(path):
                 return _png_size(head)
             if head[:2] == b'\xff\xd8':
                 return _jpeg_size(handle)
+            if head[:4] == b'RIFF' and head[8:12] == b'WEBP':
+                handle.seek(0)
+                return _webp_size(handle.read())
     except OSError:
         return None
     return None
+
+
+def file_size(path):
+    """The size of a file in bytes, or None when it cannot be read."""
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return None
+
+
+def _to_fixed(value, digits=2):
+    """A number as JavaScript's `toFixed` writes it.
+
+    JavaScript rounds a tie towards the larger number, Python's `%f`
+    rounds it to the even one, so `0.125` is `0.13` there and `0.12`
+    here. The app uses `toFixed`, so the same rounding is needed here.
+    """
+    quantized = Decimal(value).quantize(Decimal(1).scaleb(-digits),
+                                        rounding=ROUND_HALF_UP)
+    return format(quantized, 'f')
+
+
+def short_size(size, base=1000.0):
+    """The size as the app shows it in the status bar.
+
+    The app divides by 1000 on macOS and by 1024 everywhere else, and
+    keeps two decimals (js/nodeUtils.js). It divides the size again on
+    every step and stops as soon as what is left is smaller than the
+    base, so a size below the base is shown as it is.
+    """
+    if size is None:
+        return ''
+    short = size
+    value = size
+    for unit in ('KB', 'MB', 'GB'):
+        if value >= base:
+            short = _to_fixed(value / base) + unit
+            value = value / base
+        else:
+            break
+    if not isinstance(short, str):
+        # Below the base the app hands the plain number to the status bar.
+        short = str(short)
+    return short
+
+
+# --- the ICC profile of a picture -----------------------------------------
+#
+# The app reads the profile with the `icc` package and shows its
+# description in the status bar. The same is done here, in Python, so the
+# two can be compared. Only the description is needed.
+
+_PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
+
+
+def _extract_png_icc(data):
+    """The ICC profile of a PNG, or None."""
+    offset = 8
+    while offset + 8 <= len(data):
+        length = struct.unpack('>I', data[offset:offset + 4])[0]
+        tag = data[offset + 4:offset + 8]
+        if tag == b'iCCP':
+            body = data[offset + 8:offset + 8 + length]
+            # The chunk holds the name, a null byte, the compression method
+            # and the compressed profile.
+            name_end = body.index(b'\x00') + 1
+            try:
+                return zlib.decompress(body[name_end + 1:])
+            except zlib.error:
+                return None
+        if tag == b'IDAT':
+            break
+        offset += 12 + length
+    return None
+
+
+def _extract_jpeg_icc(data):
+    """The ICC profile of a JPEG, or None.
+
+    The profile is carried in APP2 segments. Every segment holds the
+    name `ICC_PROFILE`, the number of the segment, the number of
+    segments and a part of the profile. The parts are put together in
+    the order of their numbers.
+    """
+    offset = 2
+    parts = {}
+    while offset + 4 <= len(data):
+        if data[offset] != 0xFF:
+            offset += 1
+            continue
+        marker = data[offset + 1]
+        if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+            offset += 2
+            continue
+        length = struct.unpack('>H', data[offset + 2:offset + 4])[0]
+        if marker == 0xE2 and data[offset + 4:offset + 16] == b'ICC_PROFILE\0':
+            # The segment holds the number of this part and the number of
+            # parts before the profile data starts.
+            sequence = data[offset + 16]
+            parts[sequence] = data[offset + 18:offset + 2 + length]
+        if marker == 0xDA:  # start of scan, no more metadata
+            break
+        offset += 2 + length
+    if not parts:
+        return None
+    return b''.join(parts[key] for key in sorted(parts))
+
+
+def _extract_webp_icc(data):
+    """The ICC profile of a WebP, or None."""
+    if data[:4] != b'RIFF' or data[8:12] != b'WEBP':
+        return None
+    offset = 12
+    while offset + 8 <= len(data):
+        tag = data[offset:offset + 4]
+        size = struct.unpack('<I', data[offset + 4:offset + 8])[0]
+        if tag == b'ICCP':
+            return data[offset + 8:offset + 8 + size]
+        offset += 8 + size + (size & 1)
+    return None
+
+
+def icc_profile(path):
+    """The raw ICC profile of a picture, or None when it has none."""
+    try:
+        with open(path, 'rb') as handle:
+            data = handle.read()
+    except OSError:
+        return None
+    if data[:8] == _PNG_SIGNATURE:
+        return _extract_png_icc(data)
+    if data[:4] == b'RIFF' and data[8:12] == b'WEBP':
+        return _extract_webp_icc(data)
+    if data[:2] == b'\xff\xd8':
+        return _extract_jpeg_icc(data)
+    return None
+
+
+def _icc_description(profile):
+    """The description of an ICC profile, the way the `icc` package reads it.
+
+    The description lives in the `desc` tag, which can be of type `desc`
+    (a plain string), `text` (a string with a trailing null) or `mluc`
+    (a list of UTF-16 strings).
+    """
+    if profile is None or len(profile) < 132:
+        return ''
+    if profile[36:40] != b'acsp':
+        return ''
+
+    tag_count = struct.unpack('>I', profile[128:132])[0]
+    header_offset = 132
+    for _ in range(tag_count):
+        if header_offset + 12 > len(profile):
+            break
+        signature = profile[header_offset:header_offset + 4]
+        if signature == b'desc':
+            tag_offset = struct.unpack('>I', profile[header_offset + 4:header_offset + 8])[0]
+            tag_size = struct.unpack('>I', profile[header_offset + 8:header_offset + 12])[0]
+            if tag_offset + 12 > len(profile):
+                return ''
+            tag_type = profile[tag_offset:tag_offset + 4]
+            if tag_type == b'desc':
+                value_size = struct.unpack('>I', profile[tag_offset + 8:tag_offset + 12])[0]
+                if value_size > tag_size:
+                    return ''
+                return profile[tag_offset + 12:tag_offset + value_size + 11].decode(
+                    'latin-1', 'replace')
+            if tag_type == b'text':
+                return profile[tag_offset + 8:tag_offset + tag_size].decode(
+                    'latin-1', 'replace').rstrip('\x00')
+            if tag_type == b'mluc':
+                number_of_names = struct.unpack('>I', profile[tag_offset + 8:tag_offset + 12])[0]
+                record_size = struct.unpack('>I', profile[tag_offset + 12:tag_offset + 16])[0]
+                if record_size != 12 or number_of_names == 0:
+                    return ''
+                name_length = struct.unpack('>I', profile[tag_offset + 20:tag_offset + 24])[0]
+                name_offset = struct.unpack('>I', profile[tag_offset + 24:tag_offset + 28])[0]
+                start = tag_offset + name_offset
+                raw = profile[start:start + name_length]
+                return raw.decode('utf-16-be', 'replace')
+        header_offset += 12
+    return ''
+
+
+def icc_profile_name(path):
+    """The name of the ICC profile of a picture, as the status bar shows it.
+
+    An empty string when the picture has no profile, or when the profile
+    cannot be read - the app shows an empty string in that case as well.
+    """
+    return _icc_description(icc_profile(path))
 
 
 def is_small(width, height):

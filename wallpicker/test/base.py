@@ -438,6 +438,25 @@ class ElectronApp:
             self.page.wait_for_timeout(200)
         raise TestFailure('timed out after %dms waiting for %s' % (timeout, description))
 
+    def wait_for_log_since(self, mark, needle, timeout=DEFAULT_STARTUP_TIMEOUT_MS,
+                           what=None):
+        """Wait for a console line that was printed after `mark`.
+
+        Unlike `wait_for_log` this only looks at the lines that came in
+        after the marker, so a line the app printed earlier cannot be
+        mistaken for the one that is waited for.
+        """
+        description = what or ('the log line %r' % needle)
+        error_mark = self.error_mark()
+        deadline = time.time() + timeout / 1000.0
+        while time.time() < deadline:
+            for line in self.logs[mark:]:
+                if needle in line:
+                    return line
+            self._abort_on_renderer_error(error_mark, description)
+            self.page.wait_for_timeout(200)
+        raise TestFailure('timed out after %dms waiting for %s' % (timeout, description))
+
     def expect_no_failure_marker(self, marker, context):
         """Fail when the app logged one of its own failure markers."""
         for line in self.startup_logs():
@@ -463,6 +482,14 @@ class ElectronApp:
 
     def user_data_dir(self):
         return self._user_data_dir
+
+    def is_macos(self):
+        """Whether the app runs on macOS.
+
+        The app divides file sizes by 1000 on macOS and by 1024
+        everywhere else, so the status bar is checked with the same rule.
+        """
+        return sys.platform == 'darwin'
 
     def db_path(self):
         return os.path.join(self._user_data_dir, 'thumbnail.sqlite')
@@ -548,6 +575,31 @@ class ElectronApp:
             "() => [...document.querySelectorAll('#divImageList .imageBlock')]"
             ".map(el => el.getAttribute('data-image-path'))")
 
+    def image_block_layout(self):
+        """Where every rendered picture block sits in the grid.
+
+        The blocks are put into rows by the layout of the page, so the
+        row and the column of a block tell how far it is from another one.
+        """
+        return self.page.evaluate(
+            "() => [...document.querySelectorAll('#divImageList .imageBlock')]"
+            ".map(el => ({"
+            "  path: el.getAttribute('data-image-path'),"
+            "  top: el.offsetTop,"
+            "  left: el.offsetLeft,"
+            "  hidden: el.classList.contains('filterOut')"
+            "}))")
+
+    def blur_focus(self):
+        """Move the focus off the filter box.
+
+        The app ignores the arrow keys while an input has the focus, so
+        the focus has to be somewhere else before they are pressed.
+        """
+        self.page.evaluate(
+            "() => { const el = document.activeElement;"
+            " if (el && el.blur) el.blur(); }")
+
     def visible_image_block_paths(self):
         """The paths of the picture blocks that are not filtered out.
 
@@ -573,6 +625,36 @@ class ElectronApp:
         self.page.fill('#inputFilter', text)
         self.page.press('#inputFilter', 'Enter')
 
+    # -- the status bar ----------------------------------------------------
+
+    def status_bar(self):
+        """What the status bar shows for the selected picture."""
+        return self.page.evaluate(
+            "() => ({"
+            "  size: (document.querySelector('#divImageSizeInfo') || {}).textContent || '',"
+            "  fileSize: (document.querySelector('#divFileSizeInfo') || {}).textContent || '',"
+            "  icc: (document.querySelector('#divIccInfo') || {}).textContent || '',"
+            "  path: (document.querySelector('#divImagePath') || {}).textContent || ''"
+            "})")
+
+    def selected_image_path(self):
+        """The path of the picture that is selected, or None."""
+        return self.page.evaluate(
+            "() => { const el = document.querySelector('#divImageList .imageBlock.imageSelected');"
+            " return el ? el.getAttribute('data-image-path') : null; }")
+
+    def selected_image_block_count(self):
+        """How many picture blocks carry the selected class."""
+        return self.count('#divImageList .imageBlock.imageSelected')
+
+    def press_arrow(self, key):
+        """Press an arrow key, the way a user does.
+
+        The key goes to the window, not to an input, so the app moves the
+        selection.
+        """
+        self.page.keyboard.press(key)
+
     def wait_ready(self, selector, timeout=DEFAULT_STARTUP_TIMEOUT_MS, state='attached'):
         """Wait for a selector, aborting early if the renderer throws."""
         mark = self.error_mark()
@@ -581,6 +663,22 @@ class ElectronApp:
         except Exception:
             self._abort_on_renderer_error(mark, selector)
             raise
+
+    def wait_for_pictures(self, timeout=DEFAULT_STARTUP_TIMEOUT_MS):
+        """Wait until the app has rendered the pictures.
+
+        The app renders the pictures once the worker finished the scan, so
+        the number of rendered blocks is the number of pictures that were
+        found. The wait is needed by every suite that runs on its own,
+        without the startup suite before it.
+        """
+        deadline = time.time() + timeout / 1000.0
+        while time.time() < deadline:
+            blocks = self.image_block_paths()
+            if blocks:
+                return blocks
+            self.page.wait_for_timeout(200)
+        return []
 
     def wait_for_visible_count(self, expected, timeout=DEFAULT_STARTUP_TIMEOUT_MS):
         """Wait until exactly `expected` picture blocks are visible."""
