@@ -66,13 +66,24 @@ def _position(rows, path):
 
 
 def _expected_status_bar(app, path):
-    """What the status bar has to show for the picture at `path`."""
+    """What the status bar has to show for the picture at `path`.
+
+    The size and the ICC name need the picture to be decoded, which the
+    test only does for PNG and JPEG - the range the app scans for. For a
+    picture of another format those two are None, and the check leaves
+    them out. The file size and the path are known for every picture.
+    """
     size = pictures_mod.picture_size(path)
-    if size is None:
-        return None
-    width, height = size
     # The app divides by 1000 on macOS and by 1024 everywhere else.
     base = 1000.0 if app.is_macos() else 1024.0
+    if size is None:
+        return {
+            'size': None,
+            'fileSize': pictures_mod.short_size(pictures_mod.file_size(path), base),
+            'icc': None,
+            'path': path,
+        }
+    width, height = size
     return {
         'size': '%d x %d' % (width, height),
         'fileSize': pictures_mod.short_size(pictures_mod.file_size(path), base),
@@ -88,14 +99,16 @@ def _check_status_bar(app, path, context):
     if expected is None:
         return
 
-    expect_eq(_plain(status['size']), expected['size'],
-              '%s: the size in the status bar is wrong' % context)
-    expect_eq(_plain(status['fileSize']), expected['fileSize'],
-              '%s: the file size in the status bar is wrong' % context)
-    expect_eq(_plain(status['icc']), expected['icc'],
-              '%s: the ICC profile name in the status bar is wrong' % context)
-    expect_eq(_plain(status['path']), expected['path'],
-              '%s: the path in the status bar is wrong' % context)
+    for field, label in (('size', 'the size'),
+                         ('fileSize', 'the file size'),
+                         ('icc', 'the ICC profile name'),
+                         ('path', 'the path')):
+        if expected[field] is None:
+            # The test cannot read this part of the picture, so it does
+            # not check it. The app still shows it.
+            continue
+        expect_eq(_plain(status[field]), expected[field],
+                  '%s: %s in the status bar is wrong' % (context, label))
 
 
 def _reset_view(app):

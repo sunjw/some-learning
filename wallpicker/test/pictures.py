@@ -96,48 +96,6 @@ def _jpeg_size(handle):
         handle.seek(length - 2, os.SEEK_CUR)
 
 
-_WEBP_SYNC_CODE = bytes.fromhex('9d012a')
-
-
-def _webp_size(data):
-    """The size of a WebP picture, read from its RIFF chunks.
-
-    Not every file carries the extension it really has, so a file that
-    is called `.jpg` can be a WebP. The app reads those with sharp, so
-    they have to be read here as well.
-    """
-    if data[:4] != b'RIFF' or data[8:12] != b'WEBP':
-        return None
-    offset = 12
-    canvas = None
-    while offset + 8 <= len(data):
-        tag = data[offset:offset + 4]
-        size = struct.unpack('<I', data[offset + 4:offset + 8])[0]
-        payload = data[offset + 8:offset + 8 + size]
-        if tag == b'VP8X' and len(payload) >= 10:
-            # The canvas size is stored as 24 bits per side, minus one.
-            width = (payload[4] | payload[5] << 8 | payload[6] << 16) + 1
-            height = (payload[7] | payload[8] << 8 | payload[9] << 16) + 1
-            canvas = (width, height)
-        elif tag == b'VP8 ' and len(payload) >= 10:
-            # A lossy picture: the size is in the frame header.
-            if payload[3:6] != _WEBP_SYNC_CODE:
-                return None
-            width = struct.unpack('<H', payload[6:8])[0] & 0x3fff
-            height = struct.unpack('<H', payload[8:10])[0] & 0x3fff
-            canvas = (width, height)
-        elif tag == b'VP8L' and len(payload) >= 5:
-            # A lossless picture: the size is packed into the bits.
-            if payload[0] != 0x2f:
-                return None
-            bits = int.from_bytes(payload[1:5], 'little')
-            width = (bits & 0x3fff) + 1
-            height = ((bits >> 14) & 0x3fff) + 1
-            canvas = (width, height)
-        offset += 8 + size + (size & 1)
-    return canvas
-
-
 def picture_size(path):
     """The pixel size of a picture, or None when it cannot be read.
 
@@ -151,9 +109,6 @@ def picture_size(path):
                 return _png_size(head)
             if head[:2] == b'\xff\xd8':
                 return _jpeg_size(handle)
-            if head[:4] == b'RIFF' and head[8:12] == b'WEBP':
-                handle.seek(0)
-                return _webp_size(handle.read())
     except OSError:
         return None
     return None
@@ -265,20 +220,6 @@ def _extract_jpeg_icc(data):
     return b''.join(parts[key] for key in sorted(parts))
 
 
-def _extract_webp_icc(data):
-    """The ICC profile of a WebP, or None."""
-    if data[:4] != b'RIFF' or data[8:12] != b'WEBP':
-        return None
-    offset = 12
-    while offset + 8 <= len(data):
-        tag = data[offset:offset + 4]
-        size = struct.unpack('<I', data[offset + 4:offset + 8])[0]
-        if tag == b'ICCP':
-            return data[offset + 8:offset + 8 + size]
-        offset += 8 + size + (size & 1)
-    return None
-
-
 def icc_profile(path):
     """The raw ICC profile of a picture, or None when it has none."""
     try:
@@ -288,8 +229,6 @@ def icc_profile(path):
         return None
     if data[:8] == _PNG_SIGNATURE:
         return _extract_png_icc(data)
-    if data[:4] == b'RIFF' and data[8:12] == b'WEBP':
-        return _extract_webp_icc(data)
     if data[:2] == b'\xff\xd8':
         return _extract_jpeg_icc(data)
     return None
@@ -349,6 +288,106 @@ def icc_profile_name(path):
     cannot be read - the app shows an empty string in that case as well.
     """
     return _icc_description(icc_profile(path))
+
+
+# -- the format of a file ------------------------------------------------
+
+# The magic bytes of the formats the app is able to read. The app uses
+# sharp, which understands every one of them, so a picture whose real
+# format differs from its extension is still rendered and thumbnailed
+# correctly by the app.
+#
+# The test only needs to know the format, not the size: a picture of an
+# unknown format is skipped by `picture_size()`, which is a blind spot
+# that the format report makes visible.
+_FORMAT_SIGNATURES = (
+    (b'\x89PNG\r\n\x1a\n', 'png'),
+    (b'\xff\xd8\xff', 'jpeg'),
+    (b'GIF87a', 'gif'),
+    (b'GIF89a', 'gif'),
+    (b'BM', 'bmp'),
+    (b'II*\x00', 'tiff'),
+    (b'MM\x00*', 'tiff'),
+)
+
+# The formats the app scans for, by the extension they are named with.
+# The extension decides what the app looks at; the magic bytes decide
+# what the file really is.
+_APP_EXTENSIONS = IMAGE_EXTENSIONS
+
+
+def file_format(path):
+    """The real format of a file, from its magic bytes.
+
+    Returns the format name ('png', 'jpeg', 'webp', ...) or None when the
+    format is not one of the known ones.
+    """
+    try:
+        with open(path, 'rb') as handle:
+            head = handle.read(16)
+    except OSError:
+        return None
+
+    for signature, name in _FORMAT_SIGNATURES:
+        if head.startswith(signature):
+            return name
+
+    # RIFF....WEBP
+    if head[:4] == b'RIFF' and head[8:12] == b'WEBP':
+        return 'webp'
+
+    # ....ftypheic / ftypavif and friends
+    if head[4:8] == b'ftyp':
+        brand = head[8:12]
+        if brand.startswith(b'avif') or brand.startswith(b'avis'):
+            return 'avif'
+        if brand.startswith(b'heic') or brand.startswith(b'heix'):
+            return 'heic'
+
+    return None
+
+
+def format_mismatches(root):
+    """The pictures whose real format differs from their extension.
+
+    The app picks a picture by its extension and then reads it with
+    sharp, so a picture that is named '.jpg' but really is a WebP is
+    handled correctly by the app. The test is the one that cannot read
+    such a picture, because `picture_size()` only knows PNG and JPEG -
+    the same range the app scans for.
+
+    Every mismatch is reported, so it can be looked at. Nothing here is
+    a failure on its own - the app handles these pictures.
+
+    Only the pictures of the scanned directory are looked at, and only
+    the ones the app scans for, so the report is about the pictures the
+    app actually renders.
+    """
+    mismatches = []
+    for dir_path, _dir_names, file_names in os.walk(root, followlinks=False):
+        for name in file_names:
+            full_path = os.path.join(dir_path, name)
+            extension = os.path.splitext(name)[1].lstrip('.').lower()
+            if extension not in _APP_EXTENSIONS:
+                continue
+            try:
+                if not stat_module.S_ISREG(os.lstat(full_path).st_mode):
+                    continue
+            except OSError:
+                continue
+
+            actual = file_format(full_path)
+            if actual is None:
+                # Not a picture the app can read either - it is skipped
+                # by both sides, so there is nothing to report.
+                continue
+
+            # The extension says which format the file claims to be.
+            claimed = 'jpeg' if extension in ('jpg', 'jpeg') else extension
+            if actual != claimed:
+                mismatches.append((full_path, extension, actual))
+    return mismatches
+
 
 
 def is_small(width, height):

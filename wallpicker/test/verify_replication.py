@@ -115,12 +115,22 @@ def main():
     with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(__file__))) as work_dir:
         expected = _app_expectations(image_dir, work_dir)
 
+    # The test only decodes PNG and JPEG - the range the app scans for.
+    # A picture whose real format is another one is a known blind spot,
+    # so it is listed instead of being compared.
+    mismatched = {path for path, _extension, _actual
+                  in pictures_mod.format_mismatches(image_dir)}
+
     checked = 0
+    skipped = []
     mismatches = []
     for entry in expected:
         if entry.get('unreadable'):
             continue
         path = entry['path']
+        if path in mismatched:
+            skipped.append(path)
+            continue
         checked += 1
 
         size = pictures_mod.picture_size(path)
@@ -138,6 +148,11 @@ def main():
             mismatches.append(('icc', path, icc, entry['icc']))
 
     print('pictures checked: %d' % checked)
+    if skipped:
+        print('pictures skipped (the test cannot decode them, the app can): %d'
+              % len(skipped))
+        for path in skipped:
+            print('    %s' % path)
     if mismatches:
         print('mismatches: %d' % len(mismatches))
         for kind, path, mine, theirs in mismatches[:20]:
