@@ -869,11 +869,16 @@ class Runner:
                      % (self.GREEN, self.RESET, title, self.DIM, elapsed, self.RESET))
 
         # The findings that are not a failure, but that the user should
-        # look at.
+        # look at. They are printed before the summary, with a banner, so
+        # they cannot be lost in the noise of the test results.
         for title, lines in app.reports:
-            emit('%s== %s ==%s' % (self.YELLOW, title, self.RESET))
+            banner = '=' * 72
+            emit('%s%s%s' % (self.YELLOW, banner, self.RESET))
+            emit('%s  !!  REPORT: %s%s' % (self.YELLOW, title, self.RESET))
+            emit('%s%s%s' % (self.YELLOW, banner, self.RESET))
             for line in lines:
                 emit('  %s' % line)
+            emit('%s%s%s' % (self.YELLOW, banner, self.RESET))
             emit('')
 
         self._reports = list(app.reports)
@@ -894,6 +899,11 @@ class Runner:
             emit('%sall %d tests passed%s' % (self.GREEN, passed, self.RESET))
         if skipped:
             emit('%s%d skipped%s' % (self.DIM, skipped, self.RESET))
+        if self._reports:
+            # The run is green, but there is something to look at. Say so
+            # next to the result, so it is not read as a clean run.
+            emit('%s!! %d report(s) to look at - see above%s'
+                 % (self.YELLOW, len(self._reports), self.RESET))
 
         self._write_artifacts(log_lines, results, passed, len(failed))
         return 1 if failed else 0

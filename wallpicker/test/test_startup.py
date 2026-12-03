@@ -269,14 +269,22 @@ def _(app):
     # is listed, so it can be looked at.
     mismatches = pictures_mod.format_mismatches(image_dir)
     if mismatches:
-        lines = ['%d picture(s) of the configured directory are named after '
-                 'one format but really are another:' % len(mismatches)]
-        for path, extension, actual in mismatches:
-            lines.append('    .%s  ->  %s      %s'
-                         % (extension, actual, path))
+        lines = []
+        lines.append('The file extension does NOT match the real format '
+                     'of these %d picture(s):' % len(mismatches))
         lines.append('')
-        lines.append('The app reads these with sharp and handles them '
-                     'correctly. The test cannot read them, so they are '
-                     'skipped by the size check above.')
-        app.report('pictures whose format does not match their extension',
-                   lines)
+        for path, extension, actual in mismatches:
+            lines.append('    extension .%s  ->  real format %s'
+                         % (extension, actual))
+            lines.append('        %s' % path)
+        lines.append('')
+        lines.append('The app picks a picture by its extension and then '
+                     'reads it with sharp,')
+        lines.append('so it handles these correctly. This is NOT an app '
+                     'bug.')
+        lines.append('The test only decodes PNG and JPEG - the same range '
+                     'the app scans for -')
+        lines.append('so these %d picture(s) are skipped by the size '
+                     'check above.' % len(mismatches))
+        app.report('the file extension does not match the real format of '
+                   '%d picture(s)' % len(mismatches), lines)
