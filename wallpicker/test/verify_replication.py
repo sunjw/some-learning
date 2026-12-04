@@ -27,6 +27,11 @@ import pictures as pictures_mod   # noqa: E402
 
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+# The app divides the file size by 1000 on macOS and by 1024 everywhere
+# else (js/utils.js isMacOS, js/nodeUtils.js convertSizeToShortSize), so
+# the comparison has to use the same base as the platform it runs on.
+SIZE_BASE = 1000.0 if sys.platform == 'darwin' else 1024.0
+
 # The Node side of the comparison. It asks the app's own modules what they
 # would put into the status bar for every picture.
 NODE_PROBE = r"""
@@ -140,7 +145,7 @@ def main():
         if pictures_mod.file_size(path) != entry['size']:
             mismatches.append(('file size', path,
                                pictures_mod.file_size(path), entry['size']))
-        short = pictures_mod.short_size(entry['size'], 1000.0)
+        short = pictures_mod.short_size(entry['size'], SIZE_BASE)
         if short != entry['short']:
             mismatches.append(('short size', path, short, entry['short']))
         icc = pictures_mod.icc_profile_name(path)

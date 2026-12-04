@@ -83,6 +83,11 @@ _ERROR_PATTERNS = (
 # last occurrence marks where the startup under test begins.
 _START_MARKER = 'set-userData-path'
 
+# The worker's counterpart: it opens the thumbnail database while handling
+# its very first message, so this is the first line it prints on every
+# startup. The worker has its own list of lines, so it needs its own cut.
+_WORKER_START_MARKER = 'SqliteDb.open'
+
 
 def _strip_ansi(text):
     return _ANSI.sub('', text)
@@ -415,21 +420,35 @@ class ElectronApp:
     def log_text_since(self, mark):
         return '\n'.join(self.logs_since(mark))
 
+    @staticmethod
+    def _since_last_start(logs, marker):
+        """The lines from the last occurrence of `marker` on.
+
+        The app is started twice: once before the debugger attaches and
+        once after the reload. Only the second startup is under test, so
+        everything before its first log line belongs to the cancelled
+        first one.
+        """
+        for index in range(len(logs) - 1, -1, -1):
+            if marker in logs[index]:
+                return logs[index:]
+        return []
+
     def startup_logs(self):
         """The console lines of the startup that follows the reload.
 
-        The renderer logs `set-userData-path` at the very beginning of every
-        startup, so the last occurrence marks where the startup under test
+        The renderer logs `set-userData-path` and the worker logs
+        `SqliteDb.open` at the very beginning of every startup, so the
+        last occurrence of each marks where the startup under test
         begins. Everything before it belongs to the cancelled first one.
+
+        Both sides need the cut: the worker opens the database in its
+        very first message, so its lines from the cancelled startup are
+        in the list as well whenever the debugger attached in time.
         """
-        logs = self.logs
-        for index in range(len(logs) - 1, -1, -1):
-            if _START_MARKER in logs[index]:
-                logs = logs[index:]
-                break
-        else:
-            logs = []
-        return logs + self.worker_logs
+        return (self._since_last_start(self.logs, _START_MARKER)
+                + self._since_last_start(self.worker_logs,
+                                         _WORKER_START_MARKER))
 
     def wait_for_log(self, needle, timeout=DEFAULT_STARTUP_TIMEOUT_MS,
                      what=None):

@@ -175,6 +175,16 @@ def _(app):
     if not dir_name or ' ' in dir_name:
         raise SkipTest('the scanned directory name is not usable as a word')
 
+    # The case only holds while that name occurs in no relative path. A
+    # directory called `Stock` that holds a `Stock/` subdirectory would
+    # make the word match for real, and the app would be right to show
+    # those pictures - the failure would be this case's, not the app's.
+    word = dir_name.lower()
+    if any(word in _relative(app, path) for path in blocks):
+        raise SkipTest('the scanned directory name %r occurs in the path of '
+                       'a picture, so it cannot show that only the relative '
+                       'path is matched' % dir_name)
+
     app.set_filter_text(dir_name)
     app.wait_for_log('onFilter, curFilter=',
                      what='the filter to be applied')
