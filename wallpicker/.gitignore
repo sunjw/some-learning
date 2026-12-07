@@ -4,7 +4,9 @@
 node_modules
 ResourceHacker.log
 
+__pycache__/
 working/
+
 icons/png/
 dist/wallpaper-picker.app/
 dist/wallpaper-picker/
