@@ -286,8 +286,13 @@ def icc_profile_name(path):
 
     An empty string when the picture has no profile, or when the profile
     cannot be read - the app shows an empty string in that case as well.
+
+    A `desc` tag is a NUL-terminated string that is padded with NULs, and
+    the `icc` package hands the padding over as part of the description.
+    The app drops it (js/nodeUtils.js readImageMeta), so it is dropped
+    here as well.
     """
-    return _icc_description(icc_profile(path))
+    return _icc_description(icc_profile(path)).rstrip('\x00')
 
 
 # -- the format of a file ------------------------------------------------
