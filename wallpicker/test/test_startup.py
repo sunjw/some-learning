@@ -8,7 +8,9 @@ The app starts up in a fixed order:
     3. the worker scans the configured picture directory,
     4. the renderer renders the pictures and the worker generates their
        thumbnails, recording every thumbnail in the database,
-    5. the worker removes the thumbnails that expired.
+    5. the worker removes the thumbnails that expired,
+    6. the worker creates the imagetag table and drops the imagetag rows
+       whose thumbnail is gone.
 
 This suite walks exactly that sequence. It only ever observes: no button is
 clicked, the filter box is left alone and the wallpaper is never touched.
@@ -20,9 +22,51 @@ import sqlite3
 import time
 
 import pictures as pictures_mod
-from base import Suite, SkipTest, expect_true
+from base import Suite, SkipTest, expect_eq, expect_true
 
 suite = Suite('startup')
+
+
+def _read_imagetag(app):
+    """The imagetag table and the paths of the thumbnail table, read-only.
+
+    The thumbnail table has no hash column: the hash is the name of the
+    thumbnail file, so the paths are handed over and the caller derives
+    the hashes the way the app does.
+    """
+    connection = sqlite3.connect('file:%s?mode=ro' % app.db_path(), uri=True)
+    try:
+        tables = [row[0] for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'")]
+        if 'imagetag' not in tables:
+            return {'exists': False}
+        columns = [(row[1], row[2], row[3]) for row in
+                   connection.execute('PRAGMA table_info(imagetag)')]
+        indexes = [row[0] for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'index' "
+            "AND tbl_name = 'imagetag' AND name NOT LIKE 'sqlite_%'")]
+        tag_rows = connection.execute('SELECT id, hash FROM imagetag').fetchall()
+        thumb_paths = [row[0] for row in
+                       connection.execute('SELECT path FROM thumbnail')]
+        return {
+            'exists': True,
+            'columns': columns,
+            'indexes': indexes,
+            'tag_rows': tag_rows,
+            'thumb_paths': thumb_paths,
+        }
+    finally:
+        connection.close()
+
+
+def _thumbnail_hashes(thumb_paths):
+    """The hashes of the thumbnail table, the way the app derives them.
+
+    The app uses `path.basename(p, path.extname(p))`, which is the file
+    name without its extension.
+    """
+    return {os.path.splitext(os.path.basename(path))[0]
+            for path in thumb_paths}
 
 
 def _require_picture_dir(app):
@@ -288,3 +332,47 @@ def _(app):
                      'check above.' % len(mismatches))
         app.report('the file extension does not match the real format of '
                    '%d picture(s)' % len(mismatches), lines)
+
+
+@suite.post('the imagetag table has the designed shape')
+def _(app):
+    _require_picture_dir(app)
+
+    db = _read_imagetag(app)
+    expect_true(db['exists'], 'the imagetag table is missing')
+
+    # The columns, in order, with the type and the NOT NULL flag. The id is
+    # the primary key, so it carries no NOT NULL of its own.
+    expect_eq(db['columns'],
+              [('id', 'INTEGER', 0),
+               ('hash', 'varchar(1024)', 1),
+               ('path', 'varchar(1024)', 1),
+               ('tags', 'TEXT', 1),
+               ('colors', 'TEXT', 1),
+               ('last_updated', 'INTEGER', 1)],
+              'the imagetag table does not have the designed columns')
+
+    # No index is designed for this table.
+    expect_eq(db['indexes'], [],
+              'the imagetag table has an index, but none is designed')
+
+
+@suite.post('every imagetag row still has a thumbnail')
+def _(app):
+    """The app drops an imagetag row once its thumbnail expired.
+
+    Nothing is written by the test, so this holds trivially while the
+    table is empty. It becomes the check of the cleanup once the tags are
+    stored.
+    """
+    _require_picture_dir(app)
+
+    db = _read_imagetag(app)
+    expect_true(db['exists'], 'the imagetag table is missing')
+
+    thumb_hashes = _thumbnail_hashes(db['thumb_paths'])
+    orphans = [(row_id, tag_hash) for row_id, tag_hash in db['tag_rows']
+               if tag_hash not in thumb_hashes]
+    expect_true(not orphans,
+                '%d imagetag row(s) have no thumbnail any more, e.g. %s'
+                % (len(orphans), orphans[:3]))
