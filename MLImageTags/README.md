@@ -50,6 +50,7 @@ MLImageTags -d
 | `-i`, `--input <path>` | Path of the image to analyze. Required unless `-d` is given. `~` is expanded. |
 | `-o`, `--output <path>` | Write the JSON result to this file instead of printing it to stdout. `~` is expanded. |
 | `-d`, `--daemon` | Run as a daemon: read image paths from stdin, write JSON results to stdout. Cannot be combined with `-i` or `-o`. |
+| `-v`, `--version` | Print the version number and exit. |
 | `-h`, `--help` | Print usage information and exit. |
 
 ### Examples
@@ -74,6 +75,16 @@ Use it in a shell pipeline:
 
 ```bash
 MLImageTags -i ~/Pictures/forest.jpg | jq -r '.tags[] | "\(.tag)\t\(.confidence)"'
+```
+
+Check the version:
+
+```bash
+MLImageTags --version
+```
+
+```text
+26.12.28
 ```
 
 ---
