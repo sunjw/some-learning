@@ -19,6 +19,18 @@ const DB_INSERT_THUMBNAIL = 'INSERT INTO thumbnail (path, last_used) VALUES (?, 
 const DB_UPDATE_THUMBNAIL_LAST_USED_BY_ID = 'UPDATE thumbnail SET last_used = ? WHERE id = ?';
 const DB_DELETE_THUMBNAIL_BY_LAST_USED_BEFORE = 'DELETE FROM thumbnail WHERE last_used < ?';
 
+const DB_CREATE_IMAGETAG_TABLE = 'CREATE TABLE IF NOT EXISTS "imagetag" (' +
+    '"id" INTEGER PRIMARY KEY AUTOINCREMENT,' +
+    '"hash" varchar(1024) NOT NULL,' +
+    '"path" varchar(1024) NOT NULL,' +
+    '"tags" TEXT NOT NULL,' +
+    '"colors" TEXT NOT NULL,' +
+    '"last_updated" INTEGER NOT NULL' +
+    ');';
+const DB_SELECT_ALL_THUMBNAIL_PATH = 'SELECT path FROM thumbnail';
+const DB_SELECT_ALL_IMAGETAG = 'SELECT id, hash FROM imagetag';
+const DB_DELETE_IMAGETAG_BY_ID = 'DELETE FROM imagetag WHERE id = ?';
+
 let imageDB = null;
 let scanImageOptions = null;
 let scanImageList = [];
@@ -334,12 +346,96 @@ function initImageTagsWorker(options) {
         return;
     }
 
+    // The table is made sure to exist and cleaned once, before the daemon
+    // is started. A table that cannot be created stops the daemon from
+    // starting, because the tags could not be stored. A cleanup that fails
+    // is only logged.
+    createImageTagTable((createErr) => {
+        if (createErr) {
+            utils.log('initImageTagsWorker, create table error, err=\n%s', createErr);
+            result.err = createErr;
+            postMessage(result);
+            return;
+        }
+        utils.log('initImageTagsWorker, create table success.');
+
+        clearImageTagTable((clearErr, deleted) => {
+            if (clearErr) {
+                utils.log('initImageTagsWorker, clear table error, err=\n%s', clearErr);
+            } else {
+                utils.log('initImageTagsWorker, clear table finished, deleted=%d', deleted);
+            }
+            result.imagetagDeleted = deleted;
+            startImageTagsProcess(result);
+            postMessage(result);
+        });
+    });
+}
+
+// The table is made sure to exist and cleaned once, before the daemon is
+// started. Neither step stops the daemon from starting: a failure is
+// logged, and writing the tags later reports its own failure.
+function createImageTagTable(callback) {
+    imageDB.exec(DB_CREATE_IMAGETAG_TABLE, [], (err, info) => {
+        if (err) {
+            callback(err);
+            return;
+        }
+        callback(null);
+    });
+}
+
+// Drop the imagetag rows whose hash has no thumbnail any more. The
+// thumbnail table has just been cleaned, so a hash that is gone from it
+// belongs to a thumbnail that expired. A row stays as long as its
+// thumbnail does, which keeps the tags of a directory that is only
+// switched away from temporarily.
+function clearImageTagTable(callback) {
+    imageDB.query(DB_SELECT_ALL_THUMBNAIL_PATH, [], (err, thumbRows) => {
+        if (err) {
+            callback(err, 0);
+            return;
+        }
+
+        // The thumbnail table has no hash column: the hash is the name of
+        // the thumbnail file. The extension is taken from the path itself,
+        // so a change of the thumbnail format does not break this.
+        let thumbHashSet = new Set();
+        for (let thumbRow of thumbRows) {
+            thumbHashSet.add(path.basename(thumbRow.path, path.extname(thumbRow.path)));
+        }
+
+        imageDB.query(DB_SELECT_ALL_IMAGETAG, [], (err, tagRows) => {
+            if (err) {
+                callback(err, 0);
+                return;
+            }
+
+            let deleted = 0;
+            for (let tagRow of tagRows) {
+                if (thumbHashSet.has(tagRow.hash)) {
+                    continue;
+                }
+                imageDB.exec(DB_DELETE_IMAGETAG_BY_ID, [tagRow.id], (err, info) => {
+                    if (err) {
+                        utils.log('clearImageTagTable, delete error, id=%d, err=\n%s', tagRow.id, err);
+                    }
+                });
+                deleted++;
+            }
+            callback(null, deleted);
+        });
+    });
+}
+
+// Fills in `result.binPath` and either `result.pid` or `result.err`. The
+// reply itself is posted by initImageTagsWorker.
+function startImageTagsProcess(result) {
     // The worker script lives in `js/`, so the binary is one level up.
     let binPath = path.join(__dirname, '..', 'assets', 'bin', 'MLImageTags');
     result.binPath = binPath;
     if (!fs.existsSync(binPath)) {
         result.err = new Error('binary not found, binPath=[' + binPath + ']');
-        postMessage(result);
         return;
     }
 
@@ -381,28 +477,24 @@ function initImageTagsWorker(options) {
         }
     );
 
-    // The checks above only cover what can be known before spawning. A
-    // spawn that fails leaves no pid behind, so that failure can be
-    // reported right away as well.
+    // A spawn that fails leaves no pid behind, so that failure can be
+    // reported right away.
     let pid = imageTagsChildProcess.pid();
     if (pid < 0) {
         result.err = new Error('spawn failed, binPath=[' + binPath + ']');
-        postMessage(result);
         return;
     }
     imageTagsProcessMap.set(pid, imageTagsChildProcess);
     result.pid = pid;
-
-    postMessage(result);
 }
 
-function stopAllImageTags(options) {
+function stopAllImageTagsProcess(options) {
     let pids = options.pids;
     if (!pids) {
         return;
     }
 
-    utils.log('stopAllImageTags, pids=[%s]', Array.from(pids).join(','));
+    utils.log('stopAllImageTagsProcess, pids=[%s]', Array.from(pids).join(','));
     for (let pid of pids) {
         let imageTagsChildProcess = imageTagsProcessMap.get(pid);
         if (!imageTagsChildProcess) {
@@ -422,7 +514,7 @@ const messageHandlerMap = {
     'updateImageThumbnailDb': updateImageThumbnailDb,
     'clearImageThumbnail': clearImageThumbnail,
     'initImageTags': initImageTagsWorker,
-    'stopAllImageTags': stopAllImageTags
+    'stopAllImageTags': stopAllImageTagsProcess
 };
 
 onmessage = function (e) {
