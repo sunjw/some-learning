@@ -23,7 +23,12 @@ async function readImageMeta(filePath) {
             if (metadata.icc) {
                 let profile = parseIcc(metadata.icc);
                 if (profile.description) {
-                    iccProfileName = profile.description;
+                    // A `desc` tag is a NUL-terminated string that is padded
+                    // with NULs, and the `icc` package hands the padding over
+                    // as part of the description - it strips the padding for a
+                    // `text` tag but not for a `desc` one. Only the name is
+                    // wanted here, so the padding is dropped.
+                    iccProfileName = profile.description.replace(/\0+$/, '');
                 }
             }
             return {
