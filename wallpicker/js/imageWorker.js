@@ -19,16 +19,16 @@ const DB_INSERT_THUMBNAIL = 'INSERT INTO thumbnail (path, last_used) VALUES (?, 
 const DB_UPDATE_THUMBNAIL_LAST_USED_BY_ID = 'UPDATE thumbnail SET last_used = ? WHERE id = ?';
 const DB_DELETE_THUMBNAIL_BY_LAST_USED_BEFORE = 'DELETE FROM thumbnail WHERE last_used < ?';
 
-let imageThumbDb = null;
+let imageDB = null;
 let scanImageOptions = null;
 let scanImageList = [];
 let imageTagsProcessMap = new Map();
 
 function initWorker(options) {
-    let imageThumbDbPath = options.imageThumbDbPath;
-    imageThumbDb = new sqliteDb(imageThumbDbPath, false, true);
-    imageThumbDb.open();
-    imageThumbDb.exec(DB_CREATE_THUMBNAIL_TABLE, [], (err, info) => {
+    let imageDBPath = options.imageDBPath;
+    imageDB = new sqliteDb(imageDBPath, false, true);
+    imageDB.open();
+    imageDB.exec(DB_CREATE_THUMBNAIL_TABLE, [], (err, info) => {
         let result = {
             'messageId': 'initWorker'
         };
@@ -222,7 +222,7 @@ function generateImageThumbnail(options) {
 
 function updateImageThumbnailDb(options) {
     let imageThumbPath = options.imageThumbPath;
-    imageThumbDb.query(DB_SELECT_THUMBNAIL_BY_PATH, [imageThumbPath], (err, rows) => {
+    imageDB.query(DB_SELECT_THUMBNAIL_BY_PATH, [imageThumbPath], (err, rows) => {
         let result = {
             'messageId': 'updateImageThumbnailDb'
         };
@@ -236,7 +236,7 @@ function updateImageThumbnailDb(options) {
         let curTimestamp = utils.getCurTimestamp();
         if (rows.length == 0) {
             // insert
-            imageThumbDb.exec(DB_INSERT_THUMBNAIL, [imageThumbPath, curTimestamp], (err, info) => {
+            imageDB.exec(DB_INSERT_THUMBNAIL, [imageThumbPath, curTimestamp], (err, info) => {
                 if (err) {
                     // utils.log('updateImageThumbnailDb, insert error, err=\n%s', err.message);
                     result.err = err;
@@ -248,7 +248,7 @@ function updateImageThumbnailDb(options) {
         } else {
             // update
             let thumbId = rows[0].id;
-            imageThumbDb.exec(DB_UPDATE_THUMBNAIL_LAST_USED_BY_ID, [curTimestamp, thumbId], (err, info) => {
+            imageDB.exec(DB_UPDATE_THUMBNAIL_LAST_USED_BY_ID, [curTimestamp, thumbId], (err, info) => {
                 if (err) {
                     // utils.log('updateImageThumbnailDb, update error, err=\n%s', err.message);
                     result.err = err;
@@ -264,7 +264,7 @@ function updateImageThumbnailDb(options) {
 function clearImageThumbnail(options) {
     let curTimestamp = utils.getCurTimestamp();
     let deleteThumbnailThreshold = curTimestamp - scanImageOptions.imageThumbExpire * 1000;
-    imageThumbDb.exec(DB_DELETE_THUMBNAIL_BY_LAST_USED_BEFORE, [deleteThumbnailThreshold], (err, info) => {
+    imageDB.exec(DB_DELETE_THUMBNAIL_BY_LAST_USED_BEFORE, [deleteThumbnailThreshold], (err, info) => {
         let result = {
             'messageId': 'clearImageThumbnail'
         };
@@ -292,7 +292,7 @@ function clearImageThumbnail(options) {
                 let stat = fs.lstatSync(imageThumbPath);
                 if (stat.isFile()) {
                     // file
-                    imageThumbDb.query(DB_SELECT_THUMBNAIL_BY_PATH, [imageThumbPath], (err, rows) => {
+                    imageDB.query(DB_SELECT_THUMBNAIL_BY_PATH, [imageThumbPath], (err, rows) => {
                         if (err) {
                             result.err = err;
                             postMessage(result);

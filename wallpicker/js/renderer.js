@@ -93,7 +93,7 @@ class WallpickerPage {
 
         this.selectedImageBlock = null;
         this.imageThumbDir = path.join(this.options.userDataPath, 'imageThumb');
-        this.imageThumbDbPath = path.join(this.options.userDataPath, 'thumbnail.sqlite');
+        this.imageDBPath = path.join(this.options.userDataPath, 'thumbnail.sqlite');
         this.curGenThumbIndex = 0;
         this.genThumbStart = 0;
         this.genThumbCount = 0;
@@ -258,7 +258,7 @@ class WallpickerPage {
         // init worker
         let initWorkerOptions = {
             'messageId': 'initWorker',
-            'imageThumbDbPath': this.imageThumbDbPath
+            'imageDBPath': this.imageDBPath
         }
         this.webWorkerImage.postMessage(initWorkerOptions);
     }
