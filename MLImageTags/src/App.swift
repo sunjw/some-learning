@@ -40,6 +40,9 @@ struct App {
             case "-h", "--help":
                 printUsage()
                 return
+            case "-v", "--version":
+                printVersion()
+                return
             case "-d", "--daemon":
                 daemon = true
                 i += 1
@@ -413,6 +416,7 @@ struct App {
           -o, --output <path>     write JSON to file instead of stdout
           -d, --daemon            read image paths from stdin, one per line, and
                                   write one JSON object per line to stdout
+          -v, --version           print the version number and exit
           -h, --help              show this message
 
         Daemon mode:
@@ -423,6 +427,10 @@ struct App {
           without producing output.
         """
         FileHandle.standardError.write(Data((usage + "\n").utf8))
+    }
+
+    private static func printVersion() {
+        FileHandle.standardOutput.write(Data("\(toolVersion)\n".utf8))
     }
 
     private static func printError(_ message: String) {
@@ -455,6 +463,8 @@ private struct ColorResult: Codable {
     let color: String
     let ratio: Float
 }
+
+private let toolVersion = "26.12.28"
 
 private let colorMinRatio: Float = 0.05
 private let colorAbsoluteMinRatio: Float = 0.01
