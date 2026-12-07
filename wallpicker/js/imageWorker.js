@@ -343,6 +343,19 @@ function initImageTagsWorker(options) {
         return;
     }
 
+    // The binary has to be executable. It is executable in the repository,
+    // but the bit can be lost on the way - an archive that does not keep
+    // permissions, a copy, an unpacked package.
+    try {
+        if (nodeUtils.fixExecutableMode(binPath)) {
+            utils.log('initImageTagsWorker, chmod a+x, binPath=[%s]', binPath);
+        }
+    } catch (err) {
+        // Nothing can be done about it here. Spawning below reports the
+        // failure when the binary really cannot be run.
+        utils.log('initImageTagsWorker, chmod a+x error, err=\n%s, binPath=[%s]', err, binPath);
+    }
+
     let imageTagsChildProcess = new childProcessHelper.ChildProcessHelper(binPath, ['-d']);
     imageTagsChildProcess.run(
         (helper, data) => {

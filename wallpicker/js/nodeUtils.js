@@ -79,7 +79,29 @@ function convertSizeToShortSize(size) {
     return shortSize;
 }
 
+// Make sure a file can be executed, by adding the execute bits for all
+// (chmod a+x). Windows has no execute bits, so nothing is done there.
+// The file is left alone when it is executable already.
+//
+// Returns true when the mode was changed, false when it was not needed.
+// A failure of the file system is thrown, so the caller can report it.
+function fixExecutableMode(filePath) {
+    if (utils.isWindows()) {
+        return false;
+    }
+
+    let fileMode = fs.statSync(filePath).mode;
+    if ((fileMode & 0o111) === 0o111) {
+        // Executable for user, group and others already.
+        return false;
+    }
+
+    fs.chmodSync(filePath, fileMode | 0o111);
+    return true;
+}
+
 exports.hashMd5 = hashMd5;
 exports.readImageMeta = readImageMeta;
 exports.readImageSizeSlow = readImageSizeSlow;
 exports.convertSizeToShortSize = convertSizeToShortSize;
+exports.fixExecutableMode = fixExecutableMode;
