@@ -279,6 +279,48 @@ class ElectronApp:
         self._kill_app()
         return False
 
+    def stop_app_normally(self, timeout=30):
+        """Stop the app the way a user does, without signalling the group.
+
+        Only the main process gets SIGTERM, so everything the app started
+        is left to shut down on its own. That is what makes it possible to
+        check whether they really do.
+
+        Returns True when the app is gone.
+        """
+        if self.proc is None:
+            return True
+        if self.proc.poll() is not None:
+            return True
+        try:
+            self.proc.terminate()
+        except Exception:
+            return False
+        try:
+            self.proc.wait(timeout=timeout)
+            return True
+        except subprocess.TimeoutExpired:
+            return False
+
+    @staticmethod
+    def process_is_alive(pid):
+        """Whether the process with this pid is still running."""
+        try:
+            os.kill(int(pid), 0)
+        except OSError:
+            return False
+        return True
+
+    @staticmethod
+    def process_command(pid):
+        """The command line of the process, or an empty string."""
+        try:
+            result = subprocess.run(['ps', '-o', 'command=', '-p', str(pid)],
+                                    capture_output=True, text=True)
+        except Exception:
+            return ''
+        return result.stdout.strip()
+
     def _kill_app(self):
         """Make sure no Electron process of this run survives.
 
@@ -741,11 +783,24 @@ class Suite:
     def __init__(self, name):
         self.name = name
         self.cases = []
+        self.finalize_cases = []
         self.post_cases = []
 
     def case(self, title):
         def decorator(fn):
             self.cases.append((title, fn))
+            return fn
+        return decorator
+
+    def finalize(self, title):
+        """Register a check that runs after every case, app still running.
+
+        Used for checks that need the app to be stopped the way a user
+        stops it, so that what the app started has to shut down on its
+        own. The check stops the app itself.
+        """
+        def decorator(fn):
+            self.finalize_cases.append((title, fn))
             return fn
         return decorator
 
@@ -838,6 +893,47 @@ class Runner:
                                 emit('    %srenderer error - stopping the run%s'
                                      % (self.DIM, self.RESET))
                             break
+                        continue
+                    elapsed = time.time() - started
+                    passed += 1
+                    results.append({
+                        'suite': suite.name, 'case': title, 'status': 'pass',
+                        'seconds': round(elapsed, 2),
+                    })
+                    emit('  %sok%s   %s %s(%.1fs)%s'
+                         % (self.GREEN, self.RESET, title, self.DIM, elapsed, self.RESET))
+
+            # The checks that need the app to be stopped the way a user
+            # stops it. They run while the app is still up, because they
+            # are the ones that stop it.
+            for suite in self.suites:
+                for title, fn in suite.finalize_cases:
+                    if self.only and self.only not in title and self.only not in suite.name:
+                        continue
+                    started = time.time()
+                    try:
+                        fn(app)
+                        app.expect_no_errors(app.error_mark(), title)
+                    except SkipTest as exc:
+                        elapsed = time.time() - started
+                        skipped += 1
+                        results.append({
+                            'suite': suite.name, 'case': title, 'status': 'skip',
+                            'seconds': round(elapsed, 2), 'message': str(exc),
+                        })
+                        emit('  %sskip%s %s %s(%s)%s'
+                             % (self.YELLOW, self.RESET, title, self.DIM, exc, self.RESET))
+                        continue
+                    except Exception as exc:
+                        elapsed = time.time() - started
+                        failed.append((suite.name, title, exc, traceback.format_exc()))
+                        results.append({
+                            'suite': suite.name, 'case': title, 'status': 'fail',
+                            'seconds': round(elapsed, 2),
+                            'message': str(exc), 'renderer_errors': [],
+                        })
+                        emit('  %sFAIL%s %s %s(%.1fs)%s'
+                             % (self.RED, self.RESET, title, self.DIM, elapsed, self.RESET))
                         continue
                     elapsed = time.time() - started
                     passed += 1

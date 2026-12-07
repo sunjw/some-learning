@@ -18,6 +18,7 @@ clicked, the filter box is left alone and the wallpaper is never touched.
 
 import os
 import re
+import signal
 import sqlite3
 import time
 
@@ -376,3 +377,90 @@ def _(app):
     expect_true(not orphans,
                 '%d imagetag row(s) have no thumbnail any more, e.g. %s'
                 % (len(orphans), orphans[:3]))
+
+
+def _image_tags_pids(app):
+    """The pids of the ImageTags daemons the app reported as started.
+
+    A daemon that exited is reported by the app as well, so the pids that
+    were started and not reported as gone are the ones still expected to
+    be running.
+    """
+    started = []
+    exited = set()
+    for line in app.logs:
+        if 'initWorker.onInitImageTags, success' in line:
+            # The log is the format string followed by its arguments, so the
+            # pid is the token before the binPath.
+            for token in line.split():
+                if token.isdigit():
+                    started.append(token)
+                    break
+        elif 'initWorker.onImageTagsExited' in line:
+            for token in line.split():
+                if token.isdigit():
+                    exited.add(token)
+                    break
+    return [pid for pid in started if pid not in exited]
+
+
+@suite.case('the image tags daemon is started')
+def _(app):
+    """The daemon runs, with the binary of the app and in daemon mode."""
+    if not app.is_macos():
+        raise SkipTest('the ImageTags binary is a macOS build')
+
+    line = app.wait_for_log('initWorker.onInitImageTags, success',
+                            what='the image tags daemon to be started')
+    pids = _image_tags_pids(app)
+    expect_true(pids, 'the app reported no image tags daemon: %s' % line.strip())
+
+    for pid in pids:
+        expect_true(app.process_is_alive(pid),
+                    'the image tags daemon %s is not running' % pid)
+        command = app.process_command(pid)
+        expect_true('MLImageTags' in command,
+                    'the process %s is not the image tags binary: %s' % (pid, command))
+        expect_true(' -d' in command,
+                    'the image tags daemon %s was not started in daemon '
+                    'mode: %s' % (pid, command))
+
+
+@suite.finalize('the image tags daemon exits with the app')
+def _(app):
+    """Stopping the app the way a user does has to stop the daemon too.
+
+    Only the main process is signalled here, so the daemon is not killed
+    by this test: it has to go away on its own when the app is gone.
+    """
+    if not app.is_macos():
+        raise SkipTest('the ImageTags binary is a macOS build')
+
+    pids = _image_tags_pids(app)
+    if not pids:
+        raise SkipTest('no image tags daemon was started')
+    for pid in pids:
+        expect_true(app.process_is_alive(pid),
+                    'the image tags daemon %s is not running before the app '
+                    'is stopped' % pid)
+
+    expect_true(app.stop_app_normally(), 'the app did not stop')
+
+    # The daemon reads the end of its input and shuts down, which takes a
+    # moment.
+    deadline = time.time() + 15
+    alive = list(pids)
+    while alive and time.time() < deadline:
+        alive = [pid for pid in alive if app.process_is_alive(pid)]
+        if alive:
+            time.sleep(0.3)
+
+    # Whatever is left is cleaned up, so a failure does not leak processes.
+    for pid in alive:
+        try:
+            os.kill(int(pid), signal.SIGKILL)
+        except OSError:
+            pass
+
+    expect_true(not alive,
+                'the image tags daemon(s) %s outlived the app' % alive)
