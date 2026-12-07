@@ -22,7 +22,7 @@ const DB_DELETE_THUMBNAIL_BY_LAST_USED_BEFORE = 'DELETE FROM thumbnail WHERE las
 let imageThumbDb = null;
 let scanImageOptions = null;
 let scanImageList = [];
-let imageTagsChildProcess = null;
+let imageTagsProcessMap = new Map();
 
 function initWorker(options) {
     let imageThumbDbPath = options.imageThumbDbPath;
@@ -343,16 +343,25 @@ function initImageTagsWorker(options) {
         return;
     }
 
-    imageTagsChildProcess = new childProcessHelper.ChildProcessHelper(binPath, ['-d']);
+    let imageTagsChildProcess = new childProcessHelper.ChildProcessHelper(binPath, ['-d']);
     imageTagsChildProcess.run(
         (helper, data) => {
             // The complete lines are handed to the third callback, so
             // nothing is done with the raw chunks here.
         },
         (helper, code, err) => {
-            // A spawn failure also shows up here, after the result below
-            // was already sent.
-            utils.log('initImageTagsWorker, daemon exited error, code=%d, err=\n%s', code, err);
+            // A daemon killed by stopAllImageTags reports a null code, which
+            // is the normal outcome there.
+            let exitedPid = helper.pid();
+            utils.log('initImageTagsWorker, daemon exited, pid=%d, code=%s', exitedPid, code);
+            if (exitedPid > 0) {
+                imageTagsProcessMap.delete(exitedPid);
+                postMessage({
+                    'messageId': 'imageTagsExited',
+                    'pid': exitedPid,
+                    'code': code
+                });
+            }
         },
         (helper, line) => {
             utils.log('initImageTagsWorker, reply: %s', line);
@@ -368,9 +377,29 @@ function initImageTagsWorker(options) {
         postMessage(result);
         return;
     }
+    imageTagsProcessMap.set(pid, imageTagsChildProcess);
     result.pid = pid;
 
     postMessage(result);
+}
+
+function stopAllImageTags(options) {
+    let pids = options.pids;
+    if (!pids) {
+        return;
+    }
+
+    utils.log('stopAllImageTags, pids=[%s]', Array.from(pids).join(','));
+    for (let pid of pids) {
+        let imageTagsChildProcess = imageTagsProcessMap.get(pid);
+        if (!imageTagsChildProcess) {
+            // Already gone, or it never started.
+            continue;
+        }
+        // The exit callback of the daemon does the cleanup: it drops the
+        // entry here and tells the renderer.
+        imageTagsChildProcess.stop();
+    }
 }
 
 const messageHandlerMap = {
@@ -379,7 +408,8 @@ const messageHandlerMap = {
     'generateImageThumbnail': generateImageThumbnail,
     'updateImageThumbnailDb': updateImageThumbnailDb,
     'clearImageThumbnail': clearImageThumbnail,
-    'initImageTags': initImageTagsWorker
+    'initImageTags': initImageTagsWorker,
+    'stopAllImageTags': stopAllImageTags
 };
 
 onmessage = function (e) {

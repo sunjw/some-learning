@@ -98,6 +98,8 @@ class WallpickerPage {
         this.genThumbStart = 0;
         this.genThumbCount = 0;
         this.curImageThumbMap = new Map();
+        // The pids of the ImageTags daemons the worker is running.
+        this.imageTagsPidSet = new Set();
 
         this.body = $('body');
         this.divToolbarWrapper = null;
@@ -222,9 +224,15 @@ class WallpickerPage {
             if (result.err) {
                 utils.log('initWorker.onInitImageTags, error, err=\n%s', result.err.message);
             } else {
+                that.imageTagsPidSet.add(result.pid);
                 utils.log('initWorker.onInitImageTags, success, pid=%d, binPath=[%s]',
                     result.pid, result.binPath);
             }
+        };
+
+        let onImageTagsExited = function (result) {
+            that.imageTagsPidSet.delete(result.pid);
+            utils.log('initWorker.onImageTagsExited, pid=%d, code=%s', result.pid, result.code);
         };
 
         const messageHandlerMap = {
@@ -233,7 +241,8 @@ class WallpickerPage {
             'generateImageThumbnail': onGenerateImageThumbnail,
             'updateImageThumbnailDb': onUpdateImageThumbnailDb,
             'clearImageThumbnail': onClearImageThumbnail,
-            'initImageTags': onInitImageTags
+            'initImageTags': onInitImageTags,
+            'imageTagsExited': onImageTagsExited
         };
 
         this.webWorkerImage.onmessage = function (e) {
@@ -1546,6 +1555,17 @@ class WallpickerPage {
             'messageId': 'initImageTags'
         }
         this.webWorkerImage.postMessage(initImageTagsOptions);
+    }
+
+    stopAllImageTagsInWorker() {
+        // Not called anywhere yet. Calling it before a new scan - in
+        // loadImageDir() - would stop the daemons of the previous round, so
+        // that a refresh or a dropped directory cannot pile up daemons.
+        let stopAllImageTagsOptions = {
+            'messageId': 'stopAllImageTags',
+            'pids': this.imageTagsPidSet
+        }
+        this.webWorkerImage.postMessage(stopAllImageTagsOptions);
     }
 }
 
