@@ -735,6 +735,9 @@ class WallpickerPage {
 
     loadImageDir() {
         let that = this;
+        // The daemons of the previous round are of no use for the new scan,
+        // so they are stopped before anything else happens.
+        this.stopAllImageTagsInWorker();
         this.curGenThumbIndex = -100;
         this.renderPath();
         this.clearImageList();
@@ -1558,9 +1561,6 @@ class WallpickerPage {
     }
 
     stopAllImageTagsInWorker() {
-        // Not called anywhere yet. Calling it before a new scan - in
-        // loadImageDir() - would stop the daemons of the previous round, so
-        // that a refresh or a dropped directory cannot pile up daemons.
         let stopAllImageTagsOptions = {
             'messageId': 'stopAllImageTags',
             'pids': this.imageTagsPidSet
