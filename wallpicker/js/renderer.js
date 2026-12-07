@@ -214,6 +214,16 @@ class WallpickerPage {
             } else {
                 utils.log('initWorker.onClearImageThumbnail, finished, dbChanges=%d, imageThumbDeleted=%d',
                     result.dbChanges, result.imageThumbDeleted);
+                that.initImageTagsInWorker();
+            }
+        };
+
+        let onInitImageTags = function (result) {
+            if (result.err) {
+                utils.log('initWorker.onInitImageTags, error, err=\n%s', result.err.message);
+            } else {
+                utils.log('initWorker.onInitImageTags, success, pid=%d, binPath=[%s]',
+                    result.pid, result.binPath);
             }
         };
 
@@ -222,7 +232,8 @@ class WallpickerPage {
             'scanImageDir': onScanImageDir,
             'generateImageThumbnail': onGenerateImageThumbnail,
             'updateImageThumbnailDb': onUpdateImageThumbnailDb,
-            'clearImageThumbnail': onClearImageThumbnail
+            'clearImageThumbnail': onClearImageThumbnail,
+            'initImageTags': onInitImageTags
         };
 
         this.webWorkerImage.onmessage = function (e) {
@@ -1525,6 +1536,16 @@ class WallpickerPage {
             'messageId': 'clearImageThumbnail'
         }
         this.webWorkerImage.postMessage(clearImageThumbnailOptions);
+    }
+
+    initImageTagsInWorker() {
+        // A second round of scanning - a refresh or a dropped directory -
+        // runs the cleanup again and would start a second daemon here. The
+        // stopping of the daemon is not handled yet.
+        let initImageTagsOptions = {
+            'messageId': 'initImageTags'
+        }
+        this.webWorkerImage.postMessage(initImageTagsOptions);
     }
 }
 

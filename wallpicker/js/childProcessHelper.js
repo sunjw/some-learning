@@ -135,6 +135,25 @@ class ChildProcessHelper {
         }
     }
 
+    /**
+     * The process id of the child.
+     *
+     * @return {number} The pid, or -1 when the child was never started or
+     *         when the spawn failed - a spawn that fails leaves no pid
+     *         behind, so this is the way to tell it failed. A pid is never
+     *         negative, so -1 cannot be mistaken for a real one.
+     */
+    pid() {
+        if (!this.childProcess || this.childProcess === 0) {
+            return -1;
+        }
+        let childPid = this.childProcess.pid;
+        if (!childPid) {
+            return -1;
+        }
+        return childPid;
+    }
+
     stop() {
         if (this.childProcess != 0) {
             this.childProcess.kill('SIGKILL');

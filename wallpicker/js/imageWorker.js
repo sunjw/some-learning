@@ -7,6 +7,7 @@ sharp.cache(false);
 const utils = require('./utils');
 const nodeUtils = require('./nodeUtils');
 const sqliteDb = require('./sqliteDb');
+const childProcessHelper = require('./childProcessHelper');
 
 const DB_CREATE_THUMBNAIL_TABLE = 'CREATE TABLE IF NOT EXISTS "thumbnail" (' +
     '"id" INTEGER PRIMARY KEY AUTOINCREMENT,' +
@@ -21,6 +22,7 @@ const DB_DELETE_THUMBNAIL_BY_LAST_USED_BEFORE = 'DELETE FROM thumbnail WHERE las
 let imageThumbDb = null;
 let scanImageOptions = null;
 let scanImageList = [];
+let imageTagsChildProcess = null;
 
 function initWorker(options) {
     let imageThumbDbPath = options.imageThumbDbPath;
@@ -320,12 +322,64 @@ function clearImageThumbnail(options) {
     });
 }
 
+function initImageTagsWorker(options) {
+    let result = {
+        'messageId': 'initImageTags'
+    };
+
+    // The binary is a macOS build only.
+    if (!utils.isMacOS()) {
+        result.err = new Error('not macOS');
+        postMessage(result);
+        return;
+    }
+
+    // The worker script lives in `js/`, so the binary is one level up.
+    let binPath = path.join(__dirname, '..', 'assets', 'bin', 'MLImageTags');
+    result.binPath = binPath;
+    if (!fs.existsSync(binPath)) {
+        result.err = new Error('binary not found, binPath=[' + binPath + ']');
+        postMessage(result);
+        return;
+    }
+
+    imageTagsChildProcess = new childProcessHelper.ChildProcessHelper(binPath, ['-d']);
+    imageTagsChildProcess.run(
+        (helper, data) => {
+            // The complete lines are handed to the third callback, so
+            // nothing is done with the raw chunks here.
+        },
+        (helper, code, err) => {
+            // A spawn failure also shows up here, after the result below
+            // was already sent.
+            utils.log('initImageTagsWorker, daemon exited error, code=%d, err=\n%s', code, err);
+        },
+        (helper, line) => {
+            utils.log('initImageTagsWorker, reply: %s', line);
+        }
+    );
+
+    // The checks above only cover what can be known before spawning. A
+    // spawn that fails leaves no pid behind, so that failure can be
+    // reported right away as well.
+    let pid = imageTagsChildProcess.pid();
+    if (pid < 0) {
+        result.err = new Error('spawn failed, binPath=[' + binPath + ']');
+        postMessage(result);
+        return;
+    }
+    result.pid = pid;
+
+    postMessage(result);
+}
+
 const messageHandlerMap = {
     'initWorker': initWorker,
     'scanImageDir': scanImageDir,
     'generateImageThumbnail': generateImageThumbnail,
     'updateImageThumbnailDb': updateImageThumbnailDb,
-    'clearImageThumbnail': clearImageThumbnail
+    'clearImageThumbnail': clearImageThumbnail,
+    'initImageTags': initImageTagsWorker
 };
 
 onmessage = function (e) {
