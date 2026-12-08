@@ -1153,10 +1153,29 @@ class WallpickerPage {
         // let imageInfo = imageBlock.find('.imageInfo');
         // let imageName = imageInfo.attr(this.TAG_IMAGE_NAME);
         // let filterTarget = imageName.toLowerCase();
-        let filterTarget = relPath.toLowerCase();
+        // A word counts when the path, one of the tags or one of the colors
+        // contains it. The tags and the colors are filled in by the tag loop,
+        // so a picture that has not been analyzed yet matches on its path only.
+        let filterTargets = [relPath.toLowerCase()];
+        let fileObj = this.getFileObjectByImagePath(imagePath);
+        if (fileObj) {
+            if (fileObj.tags) {
+                filterTargets = filterTargets.concat(fileObj.tags);
+            }
+            if (fileObj.colors) {
+                filterTargets = filterTargets.concat(fileObj.colors);
+            }
+        }
         let allMatch = false;
         for (let filterWord of filterWords) {
-            if (filterTarget.includes(filterWord)) {
+            let wordMatch = false;
+            for (let filterTarget of filterTargets) {
+                if (filterTarget.toLowerCase().includes(filterWord)) {
+                    wordMatch = true;
+                    break;
+                }
+            }
+            if (wordMatch) {
                 allMatch = true;
             } else {
                 allMatch = false;
