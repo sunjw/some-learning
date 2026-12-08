@@ -464,3 +464,119 @@ def _(app):
 
     expect_true(not alive,
                 'the image tags daemon(s) %s outlived the app' % alive)
+
+
+# The paths the tag query loop went through. The loop runs while the app is
+# up, so they are captured there and used by the check that reads the
+# database after the app is closed.
+_tag_loop_paths = []
+
+
+def _tag_loop_counts(app):
+    """The counts the tag query loop logged when it finished.
+
+    The app logs a format string followed by its arguments, so the numbers
+    at the end of the line are the image count, the number of pictures
+    that had a tag row, and the duration.
+    """
+    for line in app.startup_logs():
+        if 'generateImageTagInWorker, finished' not in line:
+            continue
+        numbers = [token for token in line.split() if token.isdigit()]
+        if len(numbers) < 2:
+            return None
+        return {'imageCount': int(numbers[0]), 'foundTagCount': int(numbers[1])}
+    return None
+
+
+def _picture_hashes(paths):
+    """The hashes the app derives for these pictures.
+
+    The app hashes the path, the size and the modification time, and it
+    rounds the time down to whole milliseconds, so both roundings are
+    offered here and a picture counts as known when either matches.
+    """
+    hashes = {}
+    for path in paths:
+        try:
+            stat = os.lstat(path)
+        except OSError:
+            continue
+        candidates = set()
+        for mtime_ms in (int(stat.st_mtime * 1000), int(stat.st_mtime * 1000) + 1):
+            candidates.add(pictures_mod.hash_md5(
+                '%s|%d|%d' % (path, stat.st_size, mtime_ms)))
+        hashes[path] = candidates
+    return hashes
+
+
+@suite.case('the tag query loop covers every picture')
+def _(app):
+    """The loop runs to the end and reports every picture."""
+    if not app.is_macos():
+        raise SkipTest('the tag loop only runs when the daemon starts')
+
+    line = app.wait_for_log('generateImageTagInWorker, finished',
+                            what='the tag query loop to finish')
+    counts = _tag_loop_counts(app)
+    expect_true(counts is not None,
+                'the tag query loop logged no counts: %s' % line.strip())
+
+    rendered = app.image_block_paths()
+    _tag_loop_paths[:] = rendered
+    expect_eq(counts['imageCount'], len(rendered),
+              'the tag query loop did not cover every rendered picture')
+
+    # The loop is cancelled by a new scan, so a `stop` line means the round
+    # was cut short. None is expected in a plain startup.
+    stopped = [line for line in app.startup_logs()
+               if 'generateImageTagInWorker, stop' in line]
+    expect_true(not stopped,
+                'the tag query loop was stopped by the sentinel: %s'
+                % (stopped[0].strip() if stopped else ''))
+
+    # A failed lookup would leave a hole in the round.
+    failed = [line for line in app.startup_logs()
+              if 'initWorker.onGenerateImageTag, error' in line]
+    expect_true(not failed,
+                'a tag lookup failed: %s'
+                % (failed[0].strip() if failed else ''))
+
+    # A row whose JSON cannot be read is reported and treated as no row.
+    broken = [line for line in app.startup_logs()
+              if 'generateImageTag, parse error' in line]
+    expect_true(not broken,
+                'a stored tag could not be read: %s'
+                % (broken[0].strip() if broken else ''))
+
+
+@suite.post('the tag loop found a row for every picture that has one')
+def _(app):
+    """The count the loop logged has to match the table.
+
+    This is what makes the loop check more than its own log: the number of
+    pictures it reported as having a tag is compared with the rows that are
+    really in the database. The table is empty until the tags are stored,
+    so both sides are zero for now.
+    """
+    if not app.is_macos():
+        raise SkipTest('the tag loop only runs when the daemon starts')
+    if not _tag_loop_paths:
+        raise SkipTest('the tag query loop did not run')
+
+    counts = _tag_loop_counts(app)
+    expect_true(counts is not None,
+                'the tag query loop logged no counts')
+
+    db = _read_imagetag(app)
+    expect_true(db['exists'], 'the imagetag table is missing')
+    stored = {tag_hash for _row_id, tag_hash in db['tag_rows']}
+
+    # The loop looked up the hash of every picture it went through.
+    hashes = _picture_hashes(_tag_loop_paths)
+    expected = sum(1 for candidates in hashes.values()
+                  if candidates & stored)
+
+    expect_eq(counts['foundTagCount'], expected,
+              'the tag query loop found a different number of pictures '
+              'than the imagetag table holds')
