@@ -339,6 +339,12 @@ def _(app):
 def _(app):
     _require_picture_dir(app)
 
+    # The table is created by initImageTagsWorker, which returns early when
+    # the app does not run on macOS - the ImageTags binary is a macOS build.
+    # So on any other platform there is no table to check.
+    if not app.is_macos():
+        raise SkipTest('the imagetag table is only created on macOS')
+
     db = _read_imagetag(app)
     expect_true(db['exists'], 'the imagetag table is missing')
 
@@ -367,6 +373,10 @@ def _(app):
     stored.
     """
     _require_picture_dir(app)
+
+    # The table only exists on macOS, see the case above.
+    if not app.is_macos():
+        raise SkipTest('the imagetag table is only created on macOS')
 
     db = _read_imagetag(app)
     expect_true(db['exists'], 'the imagetag table is missing')
