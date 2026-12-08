@@ -31,11 +31,20 @@ const DB_SELECT_ALL_THUMBNAIL_PATH = 'SELECT path FROM thumbnail';
 const DB_SELECT_ALL_IMAGETAG = 'SELECT id, hash FROM imagetag';
 const DB_DELETE_IMAGETAG_BY_ID = 'DELETE FROM imagetag WHERE id = ?';
 const DB_SELECT_IMAGETAG_BY_HASH = 'SELECT * FROM imagetag WHERE hash = ?';
+const DB_INSERT_IMAGETAG = 'INSERT INTO imagetag (hash, path, tags, colors, last_updated) ' +
+    'VALUES (?, ?, ?, ?, ?)';
+const DB_UPDATE_IMAGETAG_BY_ID = 'UPDATE imagetag SET hash = ?, tags = ?, colors = ?, ' +
+    'last_updated = ? WHERE id = ?';
 
 let imageDB = null;
 let scanImageOptions = null;
 let scanImageList = [];
 let imageTagsProcessMap = new Map();
+// The daemon of the current round. Every tag request goes to this one.
+let currentImageTagsProcess = null;
+// The picture the daemon is working on. The renderer asks for the pictures
+// one after the other, so there is only ever one.
+let pendingImageTagResult = null;
 
 function initWorker(options) {
     let imageDBPath = options.imageDBPath;
@@ -472,9 +481,16 @@ function startImageTagsProcess(result) {
                     'code': code
                 });
             }
+            if (currentImageTagsProcess === helper) {
+                currentImageTagsProcess = null;
+            }
+            // A picture that is still waiting would never get its reply, so
+            // it is failed here instead of hanging.
+            replyImageTagFromProcess({ 'daemonGone': true, 'code': code });
         },
         (helper, line) => {
             utils.log('initImageTagsWorker, reply: %s', line);
+            replyImageTagFromProcess({ 'tagLine': line });
         }
     );
 
@@ -486,48 +502,181 @@ function startImageTagsProcess(result) {
         return;
     }
     imageTagsProcessMap.set(pid, imageTagsChildProcess);
+    currentImageTagsProcess = imageTagsChildProcess;
     result.pid = pid;
 }
 
-// Looks up the tags of one picture. `tag` is null when the picture has no
+// Looks up the row of one picture. `row` is null when the picture has no
 // row, which is different from a row whose tags are empty.
+function selectImageTagDb(imageHash, callback) {
+    imageDB.query(DB_SELECT_IMAGETAG_BY_HASH, [imageHash], (err, rows) => {
+        if (err) {
+            callback(err, null);
+            return;
+        }
+        if (rows.length == 0) {
+            callback(null, null);
+            return;
+        }
+        callback(null, rows[0]);
+    });
+}
+
+// Stores what the daemon returned. The table keeps the JSON as the tool
+// wrote it, with the confidence and the ratio.
+function updateImageTagDb(imageHash, imageSrcPath, tagsJson, colorsJson, callback) {
+    imageDB.query(DB_SELECT_IMAGETAG_BY_HASH, [imageHash], (err, rows) => {
+        if (err) {
+            callback(err);
+            return;
+        }
+
+        let curTimestamp = utils.getCurTimestamp();
+        if (rows.length == 0) {
+            // insert
+            imageDB.exec(DB_INSERT_IMAGETAG,
+                [imageHash, imageSrcPath, tagsJson, colorsJson, curTimestamp],
+                (err, info) => { callback(err); });
+        } else {
+            // update
+            imageDB.exec(DB_UPDATE_IMAGETAG_BY_ID,
+                [imageHash, tagsJson, colorsJson, curTimestamp, rows[0].id],
+                (err, info) => { callback(err); });
+        }
+    });
+}
+
+// Answers the renderer from a stored row. The table keeps the JSON the tool
+// returned, with the confidence and the ratio, so only the names are handed
+// out here.
+//
+// Returns false when the row could not be read, so the caller can analyze
+// the picture instead.
+function replyImageTagFromDb(result, imageHash, tagRow) {
+    try {
+        result.tag = {
+            'hash': tagRow.hash,
+            'tags': JSON.parse(tagRow.tags).map((item) => item.tag),
+            'colors': JSON.parse(tagRow.colors).map((item) => item.color)
+        };
+    } catch (parseErr) {
+        utils.log('generateImageTag, parse error, imageHash=[%s], err=\n%s', imageHash, parseErr);
+        return false;
+    }
+    postMessage(result);
+    return true;
+}
+
+// Asks the daemon of the current round to analyze one picture. The answer
+// is handled by replyImageTagFromProcess, so nothing is handed back here.
+function callImageTagsProcess(result, imageHash, imageSrcPath) {
+    if (pendingImageTagResult) {
+        // Only one picture may be in flight, because the replies carry no
+        // request id of their own.
+        utils.log('callImageTagsProcess, busy, imageSrcPath=[%s]', imageSrcPath);
+        result.err = new Error('the image tags daemon is busy');
+        postMessage(result);
+        return;
+    }
+    pendingImageTagResult = {
+        'result': result,
+        'imageHash': imageHash,
+        'imageSrcPath': imageSrcPath
+    };
+
+    if (!currentImageTagsProcess) {
+        replyImageTagFromProcess({ 'daemonGone': true });
+        return;
+    }
+
+    let written = currentImageTagsProcess.writeLine('"' + imageSrcPath + '"');
+    if (!written) {
+        // The pipe is gone, so no reply will come. The exit callback fails
+        // the pending picture as well, whichever happens first.
+        utils.log('callImageTagsProcess, write failed, imageSrcPath=[%s]', imageSrcPath);
+    }
+}
+
+// Answers the renderer from what the daemon returned, and stores it. The
+// reply belongs to the picture the daemon is working on.
+function replyImageTagFromProcess(reply) {
+    let pending = pendingImageTagResult;
+    if (!pending) {
+        // Nothing is waiting, so the reply is dropped.
+        return;
+    }
+    pendingImageTagResult = null;
+
+    let result = pending.result;
+    let imageHash = pending.imageHash;
+    let imageSrcPath = pending.imageSrcPath;
+
+    if (reply.daemonGone) {
+        // Asking again would fail the same way, so the renderer is told to
+        // stop the round.
+        result.err = new Error('the image tags daemon is gone');
+        result.stopLoop = true;
+        postMessage(result);
+        return;
+    }
+
+    let parsed = null;
+    try {
+        parsed = JSON.parse(reply.tagLine);
+    } catch (parseErr) {
+        result.err = new Error('bad reply from the daemon: ' + reply.tagLine);
+        postMessage(result);
+        return;
+    }
+
+    // The daemon reports a picture it cannot read as a normal reply with an
+    // error field. That is one picture, not a dead daemon, so the round
+    // goes on.
+    if (parsed.error) {
+        result.err = new Error(parsed.error);
+        postMessage(result);
+        return;
+    }
+
+    let tagsJson = JSON.stringify(parsed.tags);
+    let colorsJson = JSON.stringify(parsed.colors);
+    updateImageTagDb(imageHash, imageSrcPath, tagsJson, colorsJson, (dbErr) => {
+        if (dbErr) {
+            // The tags are known already, they just could not be stored, so
+            // they are handed out and computed again next time.
+            utils.log('generateImageTag, update db error, imageHash=[%s], err=\n%s', imageHash, dbErr);
+        }
+        result.tag = {
+            'hash': imageHash,
+            'tags': parsed.tags.map((item) => item.tag),
+            'colors': parsed.colors.map((item) => item.color)
+        };
+        postMessage(result);
+    });
+}
+
+// Looks up the tags of one picture, asking the daemon when the table has
+// nothing. The renderer gets the same shape either way.
 function generateImageTag(options) {
     let result = {
         'messageId': 'generateImageTag',
         'imageSrcPath': options.imageSrcPath
     };
     let imageHash = options.imageHash;
+    let imageSrcPath = options.imageSrcPath;
 
-    imageDB.query(DB_SELECT_IMAGETAG_BY_HASH, [imageHash], (err, rows) => {
+    selectImageTagDb(imageHash, (err, tagRow) => {
         if (err) {
-            result.err = err;
-            postMessage(result);
+            // The lookup failed, which is rare. The picture is analyzed
+            // anyway, so a broken lookup does not cost the round.
+            utils.log('generateImageTag, select db error, imageHash=[%s], err=\n%s', imageHash, err);
+        } else if (tagRow !== null && replyImageTagFromDb(result, imageHash, tagRow)) {
+            // Answered from the row.
             return;
         }
 
-        if (rows.length == 0) {
-            // Not analyzed yet.
-            result.tag = null;
-            postMessage(result);
-            return;
-        }
-
-        // The table keeps the JSON the tool returned, with the confidence
-        // and the ratio. Only the names are handed out here.
-        let tagRow = rows[0];
-        try {
-            result.tag = {
-                'hash': tagRow.hash,
-                'tags': JSON.parse(tagRow.tags).map((item) => item.tag),
-                'colors': JSON.parse(tagRow.colors).map((item) => item.color)
-            };
-        } catch (parseErr) {
-            // A row that cannot be read is treated as no row at all, so the
-            // picture gets analyzed again instead of failing the round.
-            utils.log('generateImageTag, parse error, imageHash=[%s], err=\n%s', imageHash, parseErr);
-            result.tag = null;
-        }
-        postMessage(result);
+        // No row, a failed lookup, or a row that could not be read.
+        callImageTagsProcess(result, imageHash, imageSrcPath);
     });
 }
 
@@ -548,6 +697,9 @@ function stopAllImageTagsProcess(options) {
         // entry here and tells the renderer.
         imageTagsChildProcess.stop();
     }
+    // A new round starts its own daemon, so the old one is no longer the
+    // one to ask.
+    currentImageTagsProcess = null;
 }
 
 const messageHandlerMap = {

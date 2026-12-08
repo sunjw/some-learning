@@ -54,6 +54,7 @@ class WallpickerPage {
         this.THUMBNAIL_FORMAT = 'png';
         this.THUMBNAIL_EXPIRE = 60 * 60 * 24 * 7; // 7 days
         this.SCAN_MIN_TIME = 2000; // ms
+        this.LOOP_STOPPED_INDEX = -100; // stops a picture loop
         this.KEY_IMAGE_DIR = 'imageDir';
         this.KEY_SORT = 'sort';
 
@@ -248,6 +249,13 @@ class WallpickerPage {
                 that.genTagCount++;
             }
             that.processImageTagResult(result);
+
+            if (result.stopLoop) {
+                // The daemon is gone, so asking for the rest would fail the
+                // same way. The sentinel stops the round.
+                utils.log('initWorker.onGenerateImageTag, stop loop, the daemon is gone');
+                that.curGenTagIndex = that.LOOP_STOPPED_INDEX;
+            }
             that.generateImageTagNext();
         };
 
@@ -755,8 +763,8 @@ class WallpickerPage {
         // The daemons of the previous round are of no use for the new scan,
         // so they are stopped before anything else happens.
         this.stopAllImageTagsInWorker();
-        this.curGenThumbIndex = -100;
-        this.curGenTagIndex = -100;
+        this.curGenThumbIndex = this.LOOP_STOPPED_INDEX;
+        this.curGenTagIndex = this.LOOP_STOPPED_INDEX;
         this.renderPath();
         this.clearImageList();
         this.disableAllButtons();
