@@ -1696,8 +1696,11 @@ class WallpickerPage {
             return;
         }
 
-        fileObj.tags = tag.tags;
-        fileObj.colors = tag.colors;
+        // The tool names multi-word labels with an underscore, which reads
+        // badly in the status bar and in a filter. The table keeps them as
+        // the tool wrote them; only what is shown is tidied up.
+        fileObj.tags = tag.tags.map((item) => item.replace(/_/g, ' '));
+        fileObj.colors = tag.colors.map((item) => item.replace(/_/g, ' '));
     }
 }
 
