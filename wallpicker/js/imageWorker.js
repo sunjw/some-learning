@@ -30,6 +30,7 @@ const DB_CREATE_IMAGETAG_TABLE = 'CREATE TABLE IF NOT EXISTS "imagetag" (' +
 const DB_SELECT_ALL_THUMBNAIL_PATH = 'SELECT path FROM thumbnail';
 const DB_SELECT_ALL_IMAGETAG = 'SELECT id, hash FROM imagetag';
 const DB_DELETE_IMAGETAG_BY_ID = 'DELETE FROM imagetag WHERE id = ?';
+const DB_SELECT_IMAGETAG_BY_HASH = 'SELECT * FROM imagetag WHERE hash = ?';
 
 let imageDB = null;
 let scanImageOptions = null;
@@ -488,6 +489,47 @@ function startImageTagsProcess(result) {
     result.pid = pid;
 }
 
+// Looks up the tags of one picture. `tag` is null when the picture has no
+// row, which is different from a row whose tags are empty.
+function generateImageTag(options) {
+    let result = {
+        'messageId': 'generateImageTag'
+    };
+    let hash = options.hash;
+
+    imageDB.query(DB_SELECT_IMAGETAG_BY_HASH, [hash], (err, rows) => {
+        if (err) {
+            result.err = err;
+            postMessage(result);
+            return;
+        }
+
+        if (rows.length == 0) {
+            // Not analyzed yet.
+            result.tag = null;
+            postMessage(result);
+            return;
+        }
+
+        // The table keeps the JSON the tool returned, with the confidence
+        // and the ratio. Only the names are handed out here.
+        let tagRow = rows[0];
+        try {
+            result.tag = {
+                'hash': tagRow.hash,
+                'tags': JSON.parse(tagRow.tags).map((item) => item.tag),
+                'colors': JSON.parse(tagRow.colors).map((item) => item.color)
+            };
+        } catch (parseErr) {
+            // A row that cannot be read is treated as no row at all, so the
+            // picture gets analyzed again instead of failing the round.
+            utils.log('generateImageTag, parse error, hash=[%s], err=\n%s', hash, parseErr);
+            result.tag = null;
+        }
+        postMessage(result);
+    });
+}
+
 function stopAllImageTagsProcess(options) {
     let pids = options.pids;
     if (!pids) {
@@ -514,6 +556,7 @@ const messageHandlerMap = {
     'updateImageThumbnailDb': updateImageThumbnailDb,
     'clearImageThumbnail': clearImageThumbnail,
     'initImageTags': initImageTagsWorker,
+    'generateImageTag': generateImageTag,
     'stopAllImageTags': stopAllImageTagsProcess
 };
 

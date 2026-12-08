@@ -100,6 +100,9 @@ class WallpickerPage {
         this.curImageThumbMap = new Map();
         // The pids of the ImageTags daemons the worker is running.
         this.imageTagsPidSet = new Set();
+        this.curGenTagIndex = 0;
+        this.genTagStart = 0;
+        this.genTagCount = 0;
 
         this.body = $('body');
         this.divToolbarWrapper = null;
@@ -227,12 +230,24 @@ class WallpickerPage {
                 that.imageTagsPidSet.add(result.pid);
                 utils.log('initWorker.onInitImageTags, success, pid=%d, binPath=[%s]',
                     result.pid, result.binPath);
+                that.generateImageTagStart();
             }
         };
 
         let onImageTagsExited = function (result) {
             that.imageTagsPidSet.delete(result.pid);
             utils.log('initWorker.onImageTagsExited, pid=%d, code=%s', result.pid, result.code);
+        };
+
+        let onGenerateImageTag = function (result) {
+            if (result.err) {
+                utils.log('initWorker.onGenerateImageTag, error, err=\n%s', result.err);
+            } else if (result.tag === null) {
+                // No row for this picture, so it has not been analyzed yet.
+            } else {
+                that.genTagCount++;
+            }
+            that.generateImageTagNext();
         };
 
         const messageHandlerMap = {
@@ -242,7 +257,8 @@ class WallpickerPage {
             'updateImageThumbnailDb': onUpdateImageThumbnailDb,
             'clearImageThumbnail': onClearImageThumbnail,
             'initImageTags': onInitImageTags,
-            'imageTagsExited': onImageTagsExited
+            'imageTagsExited': onImageTagsExited,
+            'generateImageTag': onGenerateImageTag
         };
 
         this.webWorkerImage.onmessage = function (e) {
@@ -739,6 +755,7 @@ class WallpickerPage {
         // so they are stopped before anything else happens.
         this.stopAllImageTagsInWorker();
         this.curGenThumbIndex = -100;
+        this.curGenTagIndex = -100;
         this.renderPath();
         this.clearImageList();
         this.disableAllButtons();
@@ -1461,6 +1478,11 @@ class WallpickerPage {
     }
 
     generateImageThumbnailNext() {
+        // A negative index means the round was cancelled, so it must not
+        // climb back up and start again.
+        if (this.curGenThumbIndex < 0) {
+            return;
+        }
         this.curGenThumbIndex++;
         this.generateImageThumbnailInWorker();
     }
@@ -1566,6 +1588,50 @@ class WallpickerPage {
             'pids': this.imageTagsPidSet
         }
         this.webWorkerImage.postMessage(stopAllImageTagsOptions);
+    }
+
+    generateImageTagStart() {
+        this.curGenTagIndex = 0;
+        this.generateImageTagInWorker();
+    }
+
+    generateImageTagNext() {
+        // A negative index means the round was cancelled, so it must not
+        // climb back up and start again.
+        if (this.curGenTagIndex < 0) {
+            return;
+        }
+        this.curGenTagIndex++;
+        this.generateImageTagInWorker();
+    }
+
+    async generateImageTagInWorker() {
+        if (this.curGenTagIndex < 0) {
+            utils.log('generateImageTagInWorker, stop');
+            return;
+        }
+
+        let imageListLen = this.curImageList.length;
+        if (this.curGenTagIndex >= imageListLen) {
+            let genTagEnd = utils.getCurTimestamp();
+            let genTagDuration = genTagEnd - this.genTagStart;
+            utils.log('generateImageTagInWorker, finished, imageCount=[%d], foundTagCount=[%d], genTagDuration=%dms',
+                imageListLen, this.genTagCount, genTagDuration);
+            return;
+        }
+
+        if (this.curGenTagIndex == 0) {
+            this.genTagStart = utils.getCurTimestamp();
+            this.genTagCount = 0;
+            utils.log('generateImageTagInWorker, start...');
+        }
+
+        let fileObj = this.curImageList[this.curGenTagIndex];
+        let generateImageTagOptions = {
+            'messageId': 'generateImageTag',
+            'hash': fileObj.hash
+        }
+        this.webWorkerImage.postMessage(generateImageTagOptions);
     }
 }
 
