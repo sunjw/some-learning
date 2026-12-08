@@ -247,6 +247,7 @@ class WallpickerPage {
             } else {
                 that.genTagCount++;
             }
+            that.processImageTagResult(result);
             that.generateImageTagNext();
         };
 
@@ -1629,9 +1630,35 @@ class WallpickerPage {
         let fileObj = this.curImageList[this.curGenTagIndex];
         let generateImageTagOptions = {
             'messageId': 'generateImageTag',
-            'hash': fileObj.hash
+            'imageHash': fileObj.hash,
+            'imageSrcPath': fileObj.path
         }
         this.webWorkerImage.postMessage(generateImageTagOptions);
+    }
+
+    processImageTagResult(result) {
+        let imageSrcPath = result.imageSrcPath;
+        if (result.err) {
+            utils.log('processImageTagResult, error, imageSrcPath=[%s], err=\n%s', imageSrcPath, result.err);
+            return;
+        }
+
+        let fileObj = this.getFileObjectByImagePath(imageSrcPath);
+        if (!fileObj) {
+            utils.log('processImageTagResult, no file object, imageSrcPath=[%s]', imageSrcPath);
+            return;
+        }
+
+        // A null tag means the picture has no row yet, so there is nothing
+        // to hang on the file object. A tag whose arrays are empty is a
+        // picture that was analyzed and got no label.
+        let tag = result.tag;
+        if (tag === null) {
+            return;
+        }
+
+        fileObj.tags = tag.tags;
+        fileObj.colors = tag.colors;
     }
 }
 

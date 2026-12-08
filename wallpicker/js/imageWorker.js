@@ -493,11 +493,12 @@ function startImageTagsProcess(result) {
 // row, which is different from a row whose tags are empty.
 function generateImageTag(options) {
     let result = {
-        'messageId': 'generateImageTag'
+        'messageId': 'generateImageTag',
+        'imageSrcPath': options.imageSrcPath
     };
-    let hash = options.hash;
+    let imageHash = options.imageHash;
 
-    imageDB.query(DB_SELECT_IMAGETAG_BY_HASH, [hash], (err, rows) => {
+    imageDB.query(DB_SELECT_IMAGETAG_BY_HASH, [imageHash], (err, rows) => {
         if (err) {
             result.err = err;
             postMessage(result);
@@ -523,7 +524,7 @@ function generateImageTag(options) {
         } catch (parseErr) {
             // A row that cannot be read is treated as no row at all, so the
             // picture gets analyzed again instead of failing the round.
-            utils.log('generateImageTag, parse error, hash=[%s], err=\n%s', hash, parseErr);
+            utils.log('generateImageTag, parse error, imageHash=[%s], err=\n%s', imageHash, parseErr);
             result.tag = null;
         }
         postMessage(result);
