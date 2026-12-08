@@ -1,6 +1,6 @@
 {
   "name": "wallpicker",
-  "version": "26.12.23",
+  "version": "26.12.24",
   "description": "A wallpaper picker",
   "main": "main.js",
   "scripts": {
