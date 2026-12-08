@@ -14,6 +14,8 @@ const DB_CREATE_THUMBNAIL_TABLE = 'CREATE TABLE IF NOT EXISTS "thumbnail" (' +
     '"path" varchar(1024) NOT NULL,' +
     '"last_used" INTEGER NOT NULL' +
     ');';
+const DB_CREATE_THUMBNAIL_PATH_INDEX =
+    'CREATE INDEX IF NOT EXISTS "idx_thumbnail_path" ON "thumbnail" ("path")';
 const DB_SELECT_THUMBNAIL_BY_PATH = 'SELECT * FROM thumbnail WHERE path = ?';
 const DB_INSERT_THUMBNAIL = 'INSERT INTO thumbnail (path, last_used) VALUES (?, ?)';
 const DB_UPDATE_THUMBNAIL_LAST_USED_BY_ID = 'UPDATE thumbnail SET last_used = ? WHERE id = ?';
@@ -27,6 +29,8 @@ const DB_CREATE_IMAGETAG_TABLE = 'CREATE TABLE IF NOT EXISTS "imagetag" (' +
     '"colors" TEXT NOT NULL,' +
     '"last_updated" INTEGER NOT NULL' +
     ');';
+const DB_CREATE_IMAGETAG_HASH_INDEX =
+    'CREATE INDEX IF NOT EXISTS "idx_imagetag_hash" ON "imagetag" ("hash")';
 const DB_SELECT_ALL_THUMBNAIL_PATH = 'SELECT path FROM thumbnail';
 const DB_SELECT_ALL_IMAGETAG = 'SELECT id, hash FROM imagetag';
 const DB_DELETE_IMAGETAG_BY_ID = 'DELETE FROM imagetag WHERE id = ?';
@@ -60,10 +64,18 @@ function initWorker(options) {
         if (err) {
             // utils.log('initWorker, init table error, err=\n%s', err.message);
             result.err = err;
+            postMessage(result);
+            return;
         }
         // utils.log('initWorker, info=\n%s', utils.objToJsonBeautify(info));
         // utils.log('initWorker, create table success.');
-        postMessage(result);
+        imageDB.exec(DB_CREATE_THUMBNAIL_PATH_INDEX, [], (err, info) => {
+            if (err) {
+                // utils.log('initWorker, init index error, err=\n%s', err.message);
+                result.err = err;
+            }
+            postMessage(result);
+        });
     });
 }
 
@@ -397,7 +409,9 @@ function createImageTagTable(callback) {
             callback(err);
             return;
         }
-        callback(null);
+        imageDB.exec(DB_CREATE_IMAGETAG_HASH_INDEX, [], (err, info) => {
+            callback(err);
+        });
     });
 }
 
