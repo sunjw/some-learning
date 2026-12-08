@@ -104,6 +104,7 @@ class WallpickerPage {
         this.curGenTagIndex = 0;
         this.genTagStart = 0;
         this.genTagCount = 0;
+        this.genTagGeneratedCount = 0;
 
         this.body = $('body');
         this.divToolbarWrapper = null;
@@ -245,6 +246,9 @@ class WallpickerPage {
                 utils.log('initWorker.onGenerateImageTag, error, err=\n%s', result.err);
             } else {
                 that.genTagCount++;
+                // The worker counts the pictures it analyzed itself and
+                // hands the running total over.
+                that.genTagGeneratedCount = result.generatedCount;
             }
             that.processImageTagResult(result);
 
@@ -1643,9 +1647,9 @@ class WallpickerPage {
         if (this.curGenTagIndex >= imageListLen) {
             let genTagEnd = utils.getCurTimestamp();
             let genTagDuration = genTagEnd - this.genTagStart;
-            utils.log('generateImageTagInWorker, finished, imageCount=[%d], foundTagCount=[%d], genTagDuration=%dms',
-                imageListLen, this.genTagCount, genTagDuration);
-            this.showToast('Generated <span class="highlight">' + this.genTagCount + '</span> images tag.',
+            utils.log('generateImageTagInWorker, finished, imageCount=[%d], foundTagCount=[%d], generatedTagCount=[%d], genTagDuration=%dms',
+                imageListLen, this.genTagCount, this.genTagGeneratedCount, genTagDuration);
+            this.showToast('Generated <span class="highlight">' + this.genTagGeneratedCount + '</span> images tag.',
                 'right', true);
             return;
         }
@@ -1653,6 +1657,9 @@ class WallpickerPage {
         if (this.curGenTagIndex == 0) {
             this.genTagStart = utils.getCurTimestamp();
             this.genTagCount = 0;
+            // The worker starts its own count at 0 for every round; this
+            // keeps the two in step until the first reply arrives.
+            this.genTagGeneratedCount = 0;
             utils.log('generateImageTagInWorker, start...');
         }
 

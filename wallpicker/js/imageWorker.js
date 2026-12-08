@@ -45,6 +45,9 @@ let currentImageTagsProcess = null;
 // The picture the daemon is working on. The renderer asks for the pictures
 // one after the other, so there is only ever one.
 let pendingImageTagResult = null;
+// How many pictures the daemon analyzed in this round. A picture that was
+// read from the table does not count.
+let imageTagGeneratedCount = 0;
 
 function initWorker(options) {
     let imageDBPath = options.imageDBPath;
@@ -349,6 +352,9 @@ function initImageTagsWorker(options) {
         'messageId': 'initImageTags'
     };
 
+    // A new round starts here, so the count of the last one is dropped.
+    imageTagGeneratedCount = 0;
+
     // The binary is a macOS build only.
     if (!utils.isMacOS()) {
         result.err = new Error('not macOS');
@@ -563,6 +569,10 @@ function replyImageTagFromDb(result, imageHash, tagRow) {
         utils.log('generateImageTag, parse error, imageHash=[%s], err=\n%s', imageHash, parseErr);
         return false;
     }
+    // A picture read from the table was not analyzed in this round, so the
+    // count stays where it is - but it is still handed over, so the renderer
+    // never has to deal with a missing number.
+    result.generatedCount = imageTagGeneratedCount;
     postMessage(result);
     return true;
 }
@@ -651,6 +661,8 @@ function replyImageTagFromProcess(reply) {
             'tags': parsed.tags.map((item) => item.tag),
             'colors': parsed.colors.map((item) => item.color)
         };
+        imageTagGeneratedCount++;
+        result.generatedCount = imageTagGeneratedCount;
         postMessage(result);
     });
 }
