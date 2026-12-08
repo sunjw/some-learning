@@ -1654,6 +1654,9 @@ class WallpickerPage {
                 imageListLen, this.genTagCount, this.genTagGeneratedCount, genTagDuration);
             this.showToast('Generated <span class="highlight">' + this.genTagGeneratedCount + '</span> images tag.',
                 'right', true);
+            // Nothing asks the daemon for anything once the round is over,
+            // so it is stopped instead of idling until the app is closed.
+            this.stopAllImageTagsInWorker();
             return;
         }
 
