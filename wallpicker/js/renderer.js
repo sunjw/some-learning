@@ -243,8 +243,6 @@ class WallpickerPage {
         let onGenerateImageTag = function (result) {
             if (result.err) {
                 utils.log('initWorker.onGenerateImageTag, error, err=\n%s', result.err);
-            } else if (result.tag === null) {
-                // No row for this picture, so it has not been analyzed yet.
             } else {
                 that.genTagCount++;
             }
@@ -254,6 +252,8 @@ class WallpickerPage {
                 // The daemon is gone, so asking for the rest would fail the
                 // same way. The sentinel stops the round.
                 utils.log('initWorker.onGenerateImageTag, stop loop, the daemon is gone');
+                that.showToast('Generate image tag error on "<span class="highlight">'
+                    + utils.escapeHtml(result.imageSrcPath) + '</span>".', 'right', true);
                 that.curGenTagIndex = that.LOOP_STOPPED_INDEX;
             }
             that.generateImageTagNext();
@@ -1272,7 +1272,7 @@ class WallpickerPage {
             return;
         }
         ipcRenderer.invoke('clipboard-write-text', imagePath).then(() => {
-            this.showToast('Copied path: "<span class="highlight">' + utils.escapeHtml(imagePath) + '</span>".',
+            this.showToast('Copied path "<span class="highlight">' + utils.escapeHtml(imagePath) + '</span>".',
                 'right', true);
         }).catch((err) => {
             utils.log('copyImagePath failed, err=%s', err);
@@ -1626,6 +1626,8 @@ class WallpickerPage {
             let genTagDuration = genTagEnd - this.genTagStart;
             utils.log('generateImageTagInWorker, finished, imageCount=[%d], foundTagCount=[%d], genTagDuration=%dms',
                 imageListLen, this.genTagCount, genTagDuration);
+            this.showToast('Generated <span class="highlight">' + this.genTagCount + '</span> images tag.',
+                'right', true);
             return;
         }
 
