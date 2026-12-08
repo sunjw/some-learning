@@ -1107,7 +1107,10 @@ class WallpickerPage {
 
     selectImage(imageBlock) {
         this.clearSelection(false);
-        utils.log('selectImage, imageBlock=[%s]', imageBlock.attr(this.TAG_IMAGE_PATH));
+        let imagePath = imageBlock.attr(this.TAG_IMAGE_PATH);
+        let fileObj = this.getFileObjectByImagePath(imagePath);
+        utils.log('selectImage, imageBlock=[%s], tags=[%s], colors=[%s]',
+            imagePath, fileObj.tags, fileObj.colors);
         imageBlock.addClass(this.CLASS_IMAGE_SELECTED);
         this.selectedImageBlock = imageBlock;
         this.refreshControls();

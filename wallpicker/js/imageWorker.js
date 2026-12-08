@@ -167,7 +167,9 @@ async function processFile(filePath, stat) {
         atime: stat.atime.getTime(),
         mtime: stat.mtime.getTime(),
         ctime: stat.ctime.getTime(),
-        iccProfileName: ''
+        iccProfileName: '',
+        tags: null,
+        colors: null
     }
 
     let imgMetaCombo = fileObj.path + '|' + fileObj.size + '|' + fileObj.mtime;
