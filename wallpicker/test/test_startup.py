@@ -353,9 +353,9 @@ def _(app):
                ('last_updated', 'INTEGER', 1)],
               'the imagetag table does not have the designed columns')
 
-    # No index is designed for this table.
-    expect_eq(db['indexes'], [],
-              'the imagetag table has an index, but none is designed')
+    # The lookups filter on the hash, so that column is indexed.
+    expect_eq(db['indexes'], ['idx_imagetag_hash'],
+              'the imagetag table does not have the designed index')
 
 
 @suite.post('every imagetag row still has a thumbnail')
