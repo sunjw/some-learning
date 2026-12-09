@@ -1608,9 +1608,13 @@ class WallpickerPage {
     }
 
     initImageTagsInWorker() {
-        // A second round of scanning - a refresh or a dropped directory -
-        // runs the cleanup again and would start a second daemon here. The
-        // stopping of the daemon is not handled yet.
+        // The ImageTags binary is a macOS build only, so the worker is not
+        // asked to start it anywhere else.
+        if (!utils.isMacOS()) {
+            utils.log('initImageTagsInWorker, not macOS, skip');
+            return;
+        }
+
         let initImageTagsOptions = {
             'messageId': 'initImageTags'
         }

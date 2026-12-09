@@ -369,13 +369,6 @@ function initImageTagsWorker(options) {
     // A new round starts here, so the count of the last one is dropped.
     imageTagGeneratedCount = 0;
 
-    // The binary is a macOS build only.
-    if (!utils.isMacOS()) {
-        result.err = new Error('not macOS');
-        postMessage(result);
-        return;
-    }
-
     // The table is made sure to exist and cleaned once, before the daemon
     // is started. A table that cannot be created stops the daemon from
     // starting, because the tags could not be stored. A cleanup that fails
