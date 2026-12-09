@@ -337,6 +337,10 @@ def _(app):
 
 @suite.post('the imagetag table has the designed shape')
 def _(app):
+    # The renderer only asks the worker for the tags on macOS, so the table
+    # is not created anywhere else.
+    if not app.is_macos():
+        raise SkipTest('the imagetag table is only created on macOS')
     _require_picture_dir(app)
 
     # The table is created by initImageTagsWorker, which returns early when
@@ -372,6 +376,8 @@ def _(app):
     table is empty. It becomes the check of the cleanup once the tags are
     stored.
     """
+    if not app.is_macos():
+        raise SkipTest('the imagetag table is only created on macOS')
     _require_picture_dir(app)
 
     # The table only exists on macOS, see the case above.
