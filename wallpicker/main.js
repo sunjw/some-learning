@@ -19,15 +19,48 @@ let mainWindow
 let minWindowWidth = 800
 let minWindowHeight = 600
 
-// The size that is restored on Windows is 4 pixels smaller than the size
-// that was saved.
+// How often the window size is corrected at most. One correction is
+// enough for a fixed offset; the further attempts are there for an offset
+// that needs a second pass.
+const settleAttempts = 4
+
+// Make the window report the size that was saved.
 //
-// The saved size comes from window.getBounds(), which does not count the
-// invisible resize border of a window, while the size of a BrowserWindow
-// is the window size including that border. Restoring the saved size as
-// it is therefore makes the window 4 pixels bigger on every start, so the
-// border is subtracted on Windows, where it exists.
-const windowsSizeAdjust = 4
+// The size handed to a BrowserWindow and the size getBounds() reports
+// differ by an offset that depends on the environment: the invisible
+// resize border of a window is a fixed number of physical pixels, so its
+// size in pixels depends on the scale factor of the display, and a remote
+// session does not always have that border at all. A fixed correction is
+// therefore only right for the one environment it was measured in - the
+// window grows or shrinks by the difference on every start.
+//
+// So the window is measured once it exists and corrected until getBounds()
+// reports the saved size. The next start then restores the same size
+// again, whatever the offset of this environment is.
+function settleWindowSize (win, width, height) {
+  let applyWidth = width
+  let applyHeight = height
+
+  for (let attempt = 0; attempt < settleAttempts; ++attempt) {
+    const bounds = win.getBounds()
+    const deltaWidth = width - bounds.width
+    const deltaHeight = height - bounds.height
+    if (deltaWidth == 0 && deltaHeight == 0) {
+      return
+    }
+
+    // The offset is the same for every attempt, so adding the measured
+    // error to what is applied converges on the saved size.
+    applyWidth = Math.max(applyWidth + deltaWidth, minWindowWidth)
+    applyHeight = Math.max(applyHeight + deltaHeight, minWindowHeight)
+    win.setBounds({
+      x: bounds.x,
+      y: bounds.y,
+      width: applyWidth,
+      height: applyHeight
+    })
+  }
+}
 
 function createWindow () {
   // Load the previous state with fallback to defaults
@@ -36,19 +69,12 @@ function createWindow () {
     defaultHeight: minWindowHeight
   })
 
-  let windowWidth = mainWindowState.width
-  let windowHeight = mainWindowState.height
-  if (utils.isWindows()) {
-    windowWidth = Math.max(windowWidth - windowsSizeAdjust, minWindowWidth)
-    windowHeight = Math.max(windowHeight - windowsSizeAdjust, minWindowHeight)
-  }
-
   // Create the browser window.
   mainWindow = new BrowserWindow({
     x: mainWindowState.x,
     y: mainWindowState.y,
-    width: windowWidth,
-    height: windowHeight,
+    width: mainWindowState.width,
+    height: mainWindowState.height,
     minWidth: minWindowWidth,
     minHeight: minWindowHeight,
     webPreferences: {
@@ -61,11 +87,14 @@ function createWindow () {
 
   remoteMain.enable(mainWindow.webContents)
 
+  // A maximized or full screen window has no size of its own to restore,
+  // so it is left alone.
   if (mainWindowState.isMaximized) {
     mainWindow.maximize()
-  }
-  if (mainWindowState.isFullScreen) {
+  } else if (mainWindowState.isFullScreen) {
     mainWindow.setFullScreen(true)
+  } else {
+    settleWindowSize(mainWindow, mainWindowState.width, mainWindowState.height)
   }
 
   mainWindow.setMenu(null)
