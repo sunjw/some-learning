@@ -19,15 +19,15 @@ let mainWindow
 let minWindowWidth = 800
 let minWindowHeight = 600
 
-// The width that is restored on Windows is 4 pixels narrower than the
-// width that was saved.
+// The size that is restored on Windows is 4 pixels smaller than the size
+// that was saved.
 //
-// The saved width comes from window.getBounds(), which does not count the
-// invisible resize border of a window, while the width of a BrowserWindow
-// is the window size including that border. Restoring the saved width as
-// it is therefore makes the window 4 pixels wider on every start, so the
+// The saved size comes from window.getBounds(), which does not count the
+// invisible resize border of a window, while the size of a BrowserWindow
+// is the window size including that border. Restoring the saved size as
+// it is therefore makes the window 4 pixels bigger on every start, so the
 // border is subtracted on Windows, where it exists.
-const windowsWidthAdjust = 4
+const windowsSizeAdjust = 4
 
 function createWindow () {
   // Load the previous state with fallback to defaults
@@ -37,8 +37,10 @@ function createWindow () {
   })
 
   let windowWidth = mainWindowState.width
+  let windowHeight = mainWindowState.height
   if (utils.isWindows()) {
-    windowWidth = Math.max(windowWidth - windowsWidthAdjust, minWindowWidth)
+    windowWidth = Math.max(windowWidth - windowsSizeAdjust, minWindowWidth)
+    windowHeight = Math.max(windowHeight - windowsSizeAdjust, minWindowHeight)
   }
 
   // Create the browser window.
@@ -46,7 +48,7 @@ function createWindow () {
     x: mainWindowState.x,
     y: mainWindowState.y,
     width: windowWidth,
-    height: mainWindowState.height,
+    height: windowHeight,
     minWidth: minWindowWidth,
     minHeight: minWindowHeight,
     webPreferences: {
